@@ -37,7 +37,6 @@ import org.keycloak.admin.client.resource.ClientResource;
 import org.keycloak.admin.client.resource.ClientScopeResource;
 import org.keycloak.admin.client.resource.RealmResource;
 import org.keycloak.admin.client.resource.UserResource;
-import org.keycloak.common.constants.KerberosConstants;
 import org.keycloak.common.constants.ServiceAccountConstants;
 import org.keycloak.models.ClientModel;
 import org.keycloak.models.Constants;
@@ -246,10 +245,9 @@ public class ExportImportUtil {
         // Test social linking
         UserResource socialUser = realmRsc.users().get(findByUsername(realmRsc, "mySocialUser").getId());
         List<FederatedIdentityRepresentation> socialLinks = socialUser.getFederatedIdentity();
-        Assertions.assertEquals(3, socialLinks.size());
+        Assertions.assertEquals(2, socialLinks.size());
         boolean facebookFound = false;
         boolean googleFound = false;
-        boolean twitterFound = false;
         FederatedIdentityRepresentation facebookIdentityRep = null;
         for (FederatedIdentityRepresentation federatedIdentityRep : socialLinks) {
             if ("facebook1".equals(federatedIdentityRep.getIdentityProvider())) {
@@ -261,13 +259,9 @@ public class ExportImportUtil {
                 googleFound = true;
                 Assertions.assertEquals("google1", federatedIdentityRep.getUserId());
                 Assertions.assertEquals("mySocialUser@gmail.com", federatedIdentityRep.getUserName());
-            } else if ("twitter1".equals(federatedIdentityRep.getIdentityProvider())) {
-                twitterFound = true;
-                Assertions.assertEquals("twitter1", federatedIdentityRep.getUserId());
-                Assertions.assertEquals("twuser1", federatedIdentityRep.getUserName());
             }
         }
-        Assertions.assertTrue(facebookFound && twitterFound && googleFound);
+        Assertions.assertTrue(facebookFound && googleFound);
 
         // make sure the username format is the same when importing
         UserResource socialUserLowercase = realmRsc.users().get(findByUsername(realmRsc, "lowercasesocialuser").getId());
@@ -285,9 +279,9 @@ public class ExportImportUtil {
 
         // Test remove/add social link
         socialUser.removeFederatedIdentity("facebook1");
-        Assertions.assertEquals(2, socialUser.getFederatedIdentity().size());
+        Assertions.assertEquals(1, socialUser.getFederatedIdentity().size());
         socialUser.addFederatedIdentity("facebook1", facebookIdentityRep);
-        Assertions.assertEquals(3, socialUser.getFederatedIdentity().size());
+        Assertions.assertEquals(2, socialUser.getFederatedIdentity().size());
 
         // Test smtp config
         Map<String, String> smtpConfig = realm.getSmtpServer();
@@ -299,7 +293,7 @@ public class ExportImportUtil {
 
         // Test identity providers
         List<IdentityProviderRepresentation> identityProviders = realmRsc.identityProviders().findAll();
-        Assertions.assertEquals(4, identityProviders.size());
+        Assertions.assertEquals(3, identityProviders.size());
         IdentityProviderRepresentation google = null;
         for (IdentityProviderRepresentation idpRep : identityProviders) {
             if (idpRep.getAlias().equals("google1")) google = idpRep;
@@ -362,13 +356,12 @@ public class ExportImportUtil {
         Assertions.assertNull(findMapperByName(applicationMappers, OIDCLoginProtocol.LOGIN_PROTOCOL, "username"));//application.getProtocolMapperByName(OIDCLoginProtocol.LOGIN_PROTOCOL, "username"));
         Assertions.assertNull(findMapperByName(applicationMappers, OIDCLoginProtocol.LOGIN_PROTOCOL, "email"));
         Assertions.assertNull(findMapperByName(applicationMappers, OIDCLoginProtocol.LOGIN_PROTOCOL, "given name"));
-        Assertions.assertNull(findMapperByName(applicationMappers, OIDCLoginProtocol.LOGIN_PROTOCOL, KerberosConstants.GSS_DELEGATION_CREDENTIAL_DISPLAY_NAME));
 
         Assertions.assertEquals(1, otherApp.getProtocolMappers().size());
         List<ProtocolMapperRepresentation> otherAppMappers = otherApp.getProtocolMappers();
         Assertions.assertNull(findMapperByName(otherAppMappers, OIDCLoginProtocol.LOGIN_PROTOCOL, "username"));
-        ProtocolMapperRepresentation gssCredentialMapper = findMapperByName(otherAppMappers, OIDCLoginProtocol.LOGIN_PROTOCOL, KerberosConstants.GSS_DELEGATION_CREDENTIAL_DISPLAY_NAME);
-        assertGssProtocolMapper(gssCredentialMapper);
+        ProtocolMapperRepresentation authTimeMapper = findMapperByName(otherAppMappers, OIDCLoginProtocol.LOGIN_PROTOCOL, "auth time");
+        assertSessionNoteProtocolMapper(authTimeMapper);
 
         // Test clientScopes
         List<ClientScopeRepresentation> clientScopes = realmRsc.clientScopes().findAll();
@@ -382,8 +375,8 @@ public class ExportImportUtil {
         Assertions.assertEquals(OIDCLoginProtocol.LOGIN_PROTOCOL, clientScope.getProtocol());
         Assertions.assertEquals(1, clientScope.getProtocolMappers().size());
         List<ProtocolMapperRepresentation> clientScopeMappers = clientScope.getProtocolMappers();
-        ProtocolMapperRepresentation scopeGssCredentialMapper = findMapperByName(clientScopeMappers, OIDCLoginProtocol.LOGIN_PROTOCOL, KerberosConstants.GSS_DELEGATION_CREDENTIAL_DISPLAY_NAME);
-        assertGssProtocolMapper(scopeGssCredentialMapper);
+        ProtocolMapperRepresentation scopeGssCredentialMapper = findMapperByName(clientScopeMappers, OIDCLoginProtocol.LOGIN_PROTOCOL, "auth time");
+        assertSessionNoteProtocolMapper(scopeGssCredentialMapper);
 
         // Test client scope - scopes
         Set<RoleRepresentation> allClientScopeScopes = allScopeMappings(realmRsc.clientScopes().get(clientScope.getId()));
@@ -470,8 +463,8 @@ public class ExportImportUtil {
         return null;
     }
 
-    private static void assertGssProtocolMapper(ProtocolMapperRepresentation gssCredentialMapper) {
-        Assertions.assertEquals(KerberosConstants.GSS_DELEGATION_CREDENTIAL_DISPLAY_NAME, gssCredentialMapper.getName());
+    private static void assertSessionNoteProtocolMapper(ProtocolMapperRepresentation gssCredentialMapper) {
+        Assertions.assertEquals("auth time", gssCredentialMapper.getName());
         Assertions.assertEquals( OIDCLoginProtocol.LOGIN_PROTOCOL, gssCredentialMapper.getProtocol());
         Assertions.assertEquals(UserSessionNoteMapper.PROVIDER_ID, gssCredentialMapper.getProtocolMapper());
         String includeInAccessToken = gssCredentialMapper.getConfig().get(OIDCAttributeMapperHelper.INCLUDE_IN_ACCESS_TOKEN);

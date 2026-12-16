@@ -48,6 +48,7 @@ import org.keycloak.common.crypto.CryptoProvider;
 import org.keycloak.common.util.KeystoreUtil;
 import org.keycloak.component.ComponentFactory;
 import org.keycloak.crypto.ClientSignatureVerifierProvider;
+import org.keycloak.crypto.WebAuthnSignatureAlgorithms;
 import org.keycloak.events.EventType;
 import org.keycloak.events.admin.OperationType;
 import org.keycloak.events.admin.ResourceType;
@@ -103,7 +104,7 @@ import org.jboss.resteasy.reactive.NoCache;
 @Extension(name = KeycloakOpenAPI.Profiles.ADMIN , value = "")
 public class ServerInfoAdminResource {
 
-    private static final Map<String, List<String>> ENUMS = createEnumsMap(EventType.class, OperationType.class, ResourceType.class, GroupModel.Type.class);
+    private static final Map<String, List<String>> ENUMS = createEnumsMap(OperationType.class, ResourceType.class, GroupModel.Type.class);
 
     private final KeycloakSession session;
     private final AdminAuth auth;
@@ -169,7 +170,7 @@ public class ServerInfoAdminResource {
         setBuiltinProtocolMappers(info);
         setClientInstallations(info);
         setPasswordPolicies(info);
-        info.setEnums(ENUMS);
+        info.setEnums(createEnums());
         info.setParameterizedScopeTypes(buildParameterizedScopeTypesList());
         return info;
     }
@@ -292,12 +293,12 @@ public class ServerInfoAdminResource {
 
     private LinkedList<String> filterThemes(Theme.Type type, LinkedList<String> themeNames) {
         LinkedList<String> filteredNames = new LinkedList<>(themeNames);
-        boolean filterAdminV2 = (type == Theme.Type.ADMIN) &&
-                !Profile.isFeatureEnabled(Profile.Feature.ADMIN_V2);
+        boolean filterAdminV3 = (type == Theme.Type.ADMIN) &&
+                !Profile.isFeatureEnabled(Profile.Feature.ADMIN_V3);
 
-        if (filterAdminV2) {
-            filteredNames.remove("keycloak.v2");
-            filteredNames.remove("rh-sso.v2");
+        if (filterAdminV3) {
+            filteredNames.remove("keycloak.v3");
+            filteredNames.remove("rh-sso.v3");
         }
 
         boolean filterLoginV3 = (type == Theme.Type.LOGIN) &&
@@ -307,11 +308,11 @@ public class ServerInfoAdminResource {
             filteredNames.remove("keycloak.v3");
         }
 
-        boolean filterAccountV3 = (type == Theme.Type.ACCOUNT) &&
-            !Profile.isFeatureEnabled(Profile.Feature.ACCOUNT_V3);
+        boolean filterAccountV4 = (type == Theme.Type.ACCOUNT) &&
+            !Profile.isFeatureEnabled(Profile.Feature.ACCOUNT_V4);
 
-        if (filterAccountV3) {
-            filteredNames.remove("keycloak.v3");
+        if (filterAccountV4) {
+            filteredNames.remove("keycloak.v4");
         }
 
         return filteredNames;
@@ -437,6 +438,13 @@ public class ServerInfoAdminResource {
         return Stream.concat(list1.stream(), list2.stream()).collect(Collectors.toList());
     }
 
+    private static Map<String, List<String>> createEnums() {
+        // EventType is not an enum, extensions can provide custom event types
+        Map<String, List<String>> enums = new HashMap<>(ENUMS);
+        enums.put("eventType", Arrays.stream(EventType.values()).map(EventType::name).sorted().collect(Collectors.toList()));
+        return enums;
+    }
+
     private static Map<String, List<String>> createEnumsMap(Class... enums) {
         Map<String, List<String>> m = new HashMap<>();
         for (Class e : enums) {
@@ -506,6 +514,7 @@ public class ServerInfoAdminResource {
                 .collect(Collectors.toList()));
         info.setClientSignatureSymmetricAlgorithms(clientSignatureSymmetricAlgorithms);
         info.setClientSignatureAsymmetricAlgorithms(clientSignatureAsymmetricAlgorithms);
+        info.setWebAuthnSignatureAlgorithms(new ArrayList<>(WebAuthnSignatureAlgorithms.getSupportedAlgorithms().keySet()));
 
         return info;
     }

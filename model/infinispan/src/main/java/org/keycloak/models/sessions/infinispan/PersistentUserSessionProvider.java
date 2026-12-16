@@ -17,17 +17,11 @@
 
 package org.keycloak.models.sessions.infinispan;
 
-import java.util.Collection;
-import java.util.Collections;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.Future;
-import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicInteger;
-import java.util.function.Consumer;
 import java.util.function.Predicate;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
@@ -36,7 +30,6 @@ import org.keycloak.cluster.ClusterProvider;
 import org.keycloak.common.Profile;
 import org.keycloak.common.Profile.Feature;
 import org.keycloak.common.util.MultiSiteUtils;
-import org.keycloak.common.util.Retry;
 import org.keycloak.common.util.Time;
 import org.keycloak.connections.infinispan.InfinispanConnectionProvider;
 import org.keycloak.models.AuthenticatedClientSessionModel;
@@ -50,45 +43,29 @@ import org.keycloak.models.UserProvider;
 import org.keycloak.models.UserSessionModel;
 import org.keycloak.models.UserSessionProvider;
 import org.keycloak.models.light.LightweightUserAdapter;
-import org.keycloak.models.session.PersistentUserSessionAdapter;
 import org.keycloak.models.session.UserSessionPersisterProvider;
 import org.keycloak.models.sessions.infinispan.changes.ClientSessionPersistentChangelogBasedTransaction;
-import org.keycloak.models.sessions.infinispan.changes.JpaChangesPerformer;
-import org.keycloak.models.sessions.infinispan.changes.MergedUpdate;
 import org.keycloak.models.sessions.infinispan.changes.PersistentSessionUpdateTask;
 import org.keycloak.models.sessions.infinispan.changes.SessionEntityWrapper;
 import org.keycloak.models.sessions.infinispan.changes.SessionUpdateTask;
-import org.keycloak.models.sessions.infinispan.changes.SessionUpdatesList;
 import org.keycloak.models.sessions.infinispan.changes.Tasks;
 import org.keycloak.models.sessions.infinispan.changes.UserSessionPersistentChangelogBasedTransaction;
 import org.keycloak.models.sessions.infinispan.changes.sessions.PersisterLastSessionRefreshStore;
 import org.keycloak.models.sessions.infinispan.entities.AuthenticatedClientSessionEntity;
 import org.keycloak.models.sessions.infinispan.entities.EmbeddedClientSessionKey;
-import org.keycloak.models.sessions.infinispan.entities.SessionEntity;
 import org.keycloak.models.sessions.infinispan.entities.UserSessionEntity;
 import org.keycloak.models.sessions.infinispan.events.RealmRemovedSessionEvent;
 import org.keycloak.models.sessions.infinispan.events.RemoveUserSessionsEvent;
 import org.keycloak.models.sessions.infinispan.events.SessionEventsSenderTransaction;
-import org.keycloak.models.sessions.infinispan.stream.Mappers;
 import org.keycloak.models.sessions.infinispan.stream.RemoveKeyConsumer;
-import org.keycloak.models.sessions.infinispan.stream.SessionWrapperPredicate;
 import org.keycloak.models.sessions.infinispan.stream.UserSessionPredicate;
-import org.keycloak.models.sessions.infinispan.util.FuturesHelper;
 import org.keycloak.models.sessions.infinispan.util.SessionExpirationPredicates;
 import org.keycloak.models.sessions.infinispan.util.SessionTimeouts;
-import org.keycloak.models.utils.KeycloakModelUtils;
 import org.keycloak.models.utils.UserModelDelegate;
 
-import io.reactivex.rxjava3.core.Flowable;
 import org.infinispan.Cache;
-import org.infinispan.client.hotrod.RemoteCache;
-import org.infinispan.client.hotrod.exceptions.HotRodClientException;
 import org.infinispan.commons.api.AsyncCache;
-import org.infinispan.commons.api.BasicCache;
-import org.infinispan.commons.util.ByRef;
 import org.infinispan.commons.util.concurrent.CompletionStages;
-import org.infinispan.factories.ComponentRegistry;
-import org.infinispan.persistence.manager.PersistenceManager;
 import org.jboss.logging.Logger;
 
 import static org.keycloak.connections.infinispan.InfinispanConnectionProvider.CLIENT_SESSION_CACHE_NAME;
@@ -141,11 +118,6 @@ public class PersistentUserSessionProvider implements UserSessionProvider, Sessi
     @Override
     public PersisterLastSessionRefreshStore getPersisterLastSessionRefreshStore() {
         throw new IllegalStateException("PersisterLastSessionRefreshStore is not supported in PersistentUserSessionProvider");
-    }
-
-    @Override
-    public KeycloakSession getKeycloakSession() {
-        return session;
     }
 
     @Override
@@ -335,22 +307,6 @@ public class PersistentUserSessionProvider implements UserSessionProvider, Sessi
     }
 
     @Override
-    public Stream<UserSessionModel> getUserSessionsStream(RealmModel realm, ClientModel client) {
-        return getUserSessionsStream(realm, client, -1, -1);
-    }
-
-    @Override
-    public Stream<UserSessionModel> getUserSessionsStream(RealmModel realm, ClientModel client, Integer firstResult, Integer maxResults) {
-        return getUserSessionsStream(realm, client, firstResult, maxResults, false);
-    }
-
-    protected Stream<UserSessionModel> getUserSessionsStream(final RealmModel realm, ClientModel client, Integer firstResult, Integer maxResults, final boolean offline) {
-        UserSessionPredicate predicate = UserSessionPredicate.create(realm.getId()).client(client.getId());
-
-        return paginatedStream(getUserSessionsStream(realm, predicate, offline), firstResult, maxResults);
-    }
-
-    @Override
     public UserSessionModel getUserSessionWithPredicate(RealmModel realm, String id, boolean offline, Predicate<UserSessionModel> predicate) {
         UserSessionModel userSession = getUserSession(realm, id, null, offline);
         if (userSession == null) {
@@ -461,33 +417,8 @@ public class PersistentUserSessionProvider implements UserSessionProvider, Sessi
         }
         Cache<String, SessionEntityWrapper<UserSessionEntity>> localCache = CacheDecorators.localCache(getCache(offline));
         var localClientSessionCache = CacheDecorators.localCache(getClientSessionCache(offline));
-        final AtomicInteger userSessionsSize = new AtomicInteger();
-
-        removeEntriesByRealm(realmId, localCache, userSessionsSize, localClientSessionCache);
-        log.debugf("Removed %d sessions in realm %s. Offline: %b", (Object) userSessionsSize.get(), realmId, offline);
-    }
-
-    private static void removeEntriesByRealm(String realmId, Cache<String, SessionEntityWrapper<UserSessionEntity>> sessionsCache, AtomicInteger userSessionsSize, Cache<EmbeddedClientSessionKey, SessionEntityWrapper<AuthenticatedClientSessionEntity>> clientSessions) {
-        FuturesHelper futures = new FuturesHelper();
-
-        sessionsCache
-                .entrySet()
-                .stream()
-                .filter(SessionWrapperPredicate.create(realmId))
-                .map(Mappers.userSessionEntity())
-                .forEach((Consumer<UserSessionEntity>) userSessionEntity -> {
-                    userSessionsSize.incrementAndGet();
-
-                    // Remove session from remoteCache too. Use removeAsync for better perf
-                    Future<SessionEntityWrapper<UserSessionEntity>> future = sessionsCache.removeAsync(userSessionEntity.getId());
-                    futures.addTask(future);
-                    userSessionEntity.getClientSessions().forEach(clientUUID -> {
-                        Future<SessionEntityWrapper<AuthenticatedClientSessionEntity>> f = clientSessions.removeAsync(new EmbeddedClientSessionKey(userSessionEntity.getId(), clientUUID));
-                        futures.addTask(f);
-                    });
-                });
-
-        futures.waitForAllToFinish();
+        int removed = LocalSessionRemoval.removeUserSessionsByRealm(realmId, localCache, localClientSessionCache);
+        log.debugf("Removed %d sessions in realm %s. Offline: %b", (Object) removed, realmId, offline);
     }
 
     @Override
@@ -651,19 +582,6 @@ public class PersistentUserSessionProvider implements UserSessionProvider, Sessi
         return getUserSessionsCount(realm, client, true);
     }
 
-    @Override
-    public Stream<UserSessionModel> getOfflineUserSessionsStream(RealmModel realm, ClientModel client, Integer first, Integer max) {
-        return getUserSessionsStream(realm, client, first, max, true);
-    }
-
-    @Override
-    public void importUserSessions(Collection<UserSessionModel> persistentUserSessions, boolean offline) {
-        if (persistentUserSessions == null || persistentUserSessions.isEmpty()) {
-            return;
-        }
-        persistentUserSessions.forEach(userSessionModel -> importUserSession(userSessionModel, offline));
-    }
-
     /**
      * Imports a {@link UserSessionModel} and its {@link AuthenticatedClientSessionModel}.
      *
@@ -721,56 +639,10 @@ public class PersistentUserSessionProvider implements UserSessionProvider, Sessi
             return existingSession;
         }
 
-        // importing here when the transaction has the changelog available.
-        if (!offline) {
-            migrateRememberMe(persistentUserSession);
-        }
-
         // Import client sessions
         clientSessionTx.importSessionsConcurrently(realm, clientSessionsById, offline);
         clientSessionTx.setUserSessionId(clientSessionsById.keySet(), sessionId, offline);
         return wrappedUserSessionEntity;
-    }
-
-    // new import logic has been added to PersistentSessionsChangelogBasedTransaction, no longer in use.
-    @Deprecated(forRemoval = true, since = "26.4")
-    public <T extends SessionEntity, K> Map<K, SessionEntityWrapper<T>> importSessionsWithExpiration(Map<K, SessionEntityWrapper<T>> sessionsById,
-                                                                              BasicCache<K, SessionEntityWrapper<T>> cache, SessionFunction<T> lifespanMsCalculator,
-                                                                              SessionFunction<T> maxIdleTimeMsCalculator) {
-        return sessionsById.entrySet().stream().map(entry -> {
-
-            T sessionEntity = entry.getValue().getEntity();
-            RealmModel currentRealm = session.realms().getRealm(sessionEntity.getRealmId());
-            ClientModel client = entry.getValue().getClientIfNeeded(currentRealm);
-            long lifespan = lifespanMsCalculator.apply(currentRealm, client, sessionEntity);
-            long maxIdle = maxIdleTimeMsCalculator.apply(currentRealm, client, sessionEntity);
-
-            if (lifespan != SessionTimeouts.ENTRY_EXPIRED_FLAG
-                    && maxIdle != SessionTimeouts.ENTRY_EXPIRED_FLAG) {
-                if (cache instanceof RemoteCache) {
-                    Retry.executeWithBackoff((int iteration) -> {
-
-                        try {
-                            cache.putIfAbsent(entry.getKey(), entry.getValue(), lifespan, TimeUnit.MILLISECONDS, maxIdle, TimeUnit.MILLISECONDS);
-                        } catch (HotRodClientException re) {
-                            if (log.isDebugEnabled()) {
-                                log.debugf(re, "Failed to put import %d sessions to remoteCache. Iteration '%s'. Will try to retry the task",
-                                        sessionsById.size(), iteration);
-                            }
-
-                            // Rethrow the exception. Retry will take care of handle the exception and eventually retry the operation.
-                            throw re;
-                        }
-
-                    }, 10, 10);
-                } else {
-                    cache.putIfAbsent(entry.getKey(), entry.getValue(), lifespan, TimeUnit.MILLISECONDS, maxIdle, TimeUnit.MILLISECONDS);
-                }
-                return entry;
-            } else {
-                return null;
-            }
-        }).filter(Objects::nonNull).collect(Collectors.toMap(Map.Entry::getKey, Map.Entry::getValue));
     }
 
     private static UserSessionEntity createUserSessionEntityInstance(UserSessionModel userSession) {
@@ -803,7 +675,6 @@ public class PersistentUserSessionProvider implements UserSessionProvider, Sessi
         return entity;
     }
 
-
     private AuthenticatedClientSessionAdapter importOfflineClientSession(UserSessionAdapter<?> sessionToImportInto,
                                                                          AuthenticatedClientSessionModel clientSession) {
         AuthenticatedClientSessionEntity entity = createAuthenticatedClientSessionInstance(sessionToImportInto.getId(), sessionToImportInto.getUser().getId(), clientSession,
@@ -831,10 +702,6 @@ public class PersistentUserSessionProvider implements UserSessionProvider, Sessi
         }
 
         sessionTx.addTask(userSessionEntity.getId(), null, userSessionEntity, UserSessionModel.SessionPersistenceState.PERSISTENT);
-        if (!offline) {
-            migrateRememberMe(persistentUserSession);
-        }
-
         for (Map.Entry<String, AuthenticatedClientSessionModel> entry : persistentUserSession.getAuthenticatedClientSessions().entrySet()) {
             String clientUUID = entry.getKey();
             AuthenticatedClientSessionEntity clientSession = createAuthenticatedClientSessionInstance(persistentUserSession.getId(), userSessionEntity.getUser(), entry.getValue(),
@@ -861,29 +728,6 @@ public class PersistentUserSessionProvider implements UserSessionProvider, Sessi
 
         return sessionTx.get(userSessionEntity.getId(), offline);
 
-    }
-
-    private void migrateRememberMe(UserSessionModel persistentUserSession) {
-        if (persistentUserSession instanceof PersistentUserSessionAdapter pusa && pusa.requiresRememberMeMigration()) {
-            final boolean rememberMe = pusa.isRememberMe();
-            sessionTx.addTask(persistentUserSession.getId(), new PersistentSessionUpdateTask<>() {
-                @Override
-                public boolean isOffline() {
-                    return false;
-                }
-
-                @Override
-                public void runUpdate(UserSessionEntity entity) {
-                    // update database column
-                    entity.setRememberMe(rememberMe);
-                }
-
-                @Override
-                public CacheOperation getOperation() {
-                    return CacheOperation.REPLACE;
-                }
-            });
-        }
     }
 
     private boolean isClientSessionExpired(RealmModel realm, ClientModel client, AuthenticatedClientSessionEntity entity, boolean offline) {
@@ -924,90 +768,6 @@ public class PersistentUserSessionProvider implements UserSessionProvider, Sessi
                     .forEach(stage::dependsOn);
             CompletionStages.join(stage.freeze());
         }
-    }
-
-    /**
-     * Copy over all sessions in Infinispan to the persistent user sessions in the database.
-     * This method is public so people can use it to build their custom migrations or re-import sessions when necessary
-     * in a future version of Keycloak.
-     */
-    @Deprecated(since = "26.4", forRemoval = true)
-    public void migrateNonPersistentSessionsToPersistentSessions() {
-        var sessionCache = sessionTx.getCache(false);
-        if (sessionCache == null) {
-            return; // use-caches is disabled
-        }
-        var clientSessionCache = clientSessionTx.getCache(false);
-        JpaChangesPerformer<String, UserSessionEntity> userSessionPerformer = new JpaChangesPerformer<>(sessionCache.getName());
-        JpaChangesPerformer<EmbeddedClientSessionKey, AuthenticatedClientSessionEntity> clientSessionPerformer = new JpaChangesPerformer<>(clientSessionCache.getName());
-        AtomicInteger currentBatch = new AtomicInteger(0);
-        var persistence = ComponentRegistry.componentOf(sessionCache, PersistenceManager.class);
-        if (persistence != null && !persistence.getStoresAsString().isEmpty()) {
-            ByRef<Throwable> ref = ByRef.create(null);
-            Flowable.fromPublisher(persistence.<String, SessionEntityWrapper<UserSessionEntity>>publishEntries(true, false))
-                    .blockingSubscribe(e -> processEntryFromCache(e.getValue(), userSessionPerformer, clientSessionPerformer, currentBatch), ref::set);
-            if (ref.get() != null) {
-                throw new RuntimeException("Unable to migrate sessions", ref.get());
-            }
-        } else {
-            // Usually we assume sessions are stored in a persistence. To be extra safe, iterate over local sessions if no persistent is available.
-            sessionCache.forEach((key, value) -> processEntryFromCache(value, userSessionPerformer, clientSessionPerformer, currentBatch));
-        }
-        flush(userSessionPerformer, clientSessionPerformer);
-        // Clear existing sessions as the IDs of the client sessions have changed.
-        sessionCache.clear();
-        clientSessionCache.clear();
-        // Even though offline sessions haven't been migrated, they are cleared as the IDs of the client sessions have changed. It is safe to clear them as they are already stored in the database.
-        sessionTx.getCache(true).clear();
-        clientSessionTx.getCache(true).clear();
-        log.infof("Migrated %d user sessions total.", currentBatch.intValue());
-    }
-
-    /**
-     * When calling this, ensure that the cache doesn't contain entries for user or client sessions that are already contained in the database.
-     * Such entries should first be cleared from the cache before this is being called.
-     * As this is assumed to run once during the upgrade to Keycloak 25, this should be safe to assume.
-     */
-    private void processEntryFromCache(SessionEntityWrapper<UserSessionEntity> sessionEntityWrapper, JpaChangesPerformer<String, UserSessionEntity> userSessionPerformer, JpaChangesPerformer<EmbeddedClientSessionKey, AuthenticatedClientSessionEntity> clientSessionPerformer, AtomicInteger count) {
-        RealmModel realm = session.realms().getRealm(sessionEntityWrapper.getEntity().getRealmId());
-        if (realm == null) {
-            // ignoring old and unknown realm found in the session
-            return;
-        }
-        var clientSessionCache = clientSessionTx.getCache(false);
-        sessionEntityWrapper.getEntity().getClientSessions().forEach(clientId -> {
-            var key = new EmbeddedClientSessionKey(sessionEntityWrapper.getEntity().getId(), clientId);
-            SessionEntityWrapper<AuthenticatedClientSessionEntity> clientSession = clientSessionCache.get(key);
-            if (clientSession != null) {
-                // TODO [pruivo] [KC27] Remove!
-                // This is necessary because client sessions created by a KC version < 22 do not have clientId set within the entity.
-                if (clientSession.getEntity().getClientId() == null) {
-                    clientSession.getEntity().setClientId(clientId);
-                }
-                clientSession.getEntity().setUserSessionId(sessionEntityWrapper.getEntity().getId());
-                clientSession.getEntity().setUserId(sessionEntityWrapper.getEntity().getUser());
-                MergedUpdate<AuthenticatedClientSessionEntity> merged = MergedUpdate.computeUpdate(Collections.singletonList(Tasks.addIfAbsentSync()), clientSession, 1, 1);
-                clientSessionPerformer.registerChange(Map.entry(key, new SessionUpdatesList<>(realm, clientSession)), merged);
-            }
-        });
-        MergedUpdate<UserSessionEntity> merged = MergedUpdate.computeUpdate(Collections.singletonList(Tasks.addIfAbsentSync()), sessionEntityWrapper, 1, 1);
-        userSessionPerformer.registerChange(Map.entry(sessionEntityWrapper.getEntity().getId(), new SessionUpdatesList<>(realm, sessionEntityWrapper)), merged);
-        if (count.incrementAndGet() % 100 == 0) {
-            flush(userSessionPerformer, clientSessionPerformer);
-        }
-        if (count.intValue() % 1000 == 0) {
-            log.infof("Migrated %d user sessions total, continuing...", count.intValue());
-        }
-    }
-
-    private <E extends SessionEntity, K> void flush(JpaChangesPerformer<K, E> userSessionsPerformer, JpaChangesPerformer<EmbeddedClientSessionKey, AuthenticatedClientSessionEntity> clientSessionPerformer) {
-        KeycloakModelUtils.runJobInTransaction(session.getKeycloakSessionFactory(),
-                s -> {
-                    userSessionsPerformer.write(s);
-                    clientSessionPerformer.write(s);
-                });
-        userSessionsPerformer.clear();
-        clientSessionPerformer.clear();
     }
 
     @Override

@@ -88,7 +88,7 @@ export const ClusteringPanel = ({
         <FormGroup
           label={t("nodeReRegistrationTimeout")}
           fieldId="kc-node-reregistration-timeout"
-          labelIcon={
+          labelHelp={
             <HelpItem
               helpText={t("nodeReRegistrationTimeoutHelp")}
               fieldLabelId="nodeReRegistrationTimeout"
@@ -113,7 +113,7 @@ export const ClusteringPanel = ({
           clientId={id!}
           isOpen={addNodeOpen}
           onAdded={(node) => {
-            nodes[node] = Date.now() / 1000;
+            setNodes((prev) => ({ ...prev, [node]: Date.now() / 1000 }));
             refresh();
           }}
           onClose={() => setAddNodeOpen(false)}

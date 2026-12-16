@@ -22,6 +22,9 @@ import {
   DataListItemCells,
   DataListItemRow,
   Modal,
+  ModalBody,
+  ModalFooter,
+  ModalHeader,
   ModalVariant,
 } from "@patternfly/react-core";
 import { AngleRightIcon } from "@patternfly/react-icons";
@@ -221,9 +224,6 @@ export const GroupPickerDialog = ({
         setCount(selectedGroup.subGroupCount!);
       }
 
-      groups.forEach((group: SelectableGroup) => {
-        group.checked = !!selectedRows.find((r) => r.id === group.id);
-      });
       setGroups(groups);
       if (filter !== "" || !groupId) {
         setCount(groups.length);
@@ -242,18 +242,174 @@ export const GroupPickerDialog = ({
   return (
     <Modal
       variant={filter !== "" ? ModalVariant.medium : ModalVariant.small}
-      title={t(text.title, {
-        group1: filterGroups?.[0]?.name,
-        group2: navigation.length ? currentGroup().name : t("root"),
-      })}
       isOpen
       onClose={onClose}
-      actions={[
+    >
+      <ModalHeader
+        title={t(text.title, {
+          group1: filterGroups?.[0]?.name,
+          group2: navigation.length ? currentGroup().name : t("root"),
+        })}
+      />
+      <ModalBody>
+        <PaginatingTableToolbar
+          count={count}
+          first={first}
+          max={max}
+          onNextClick={setFirst}
+          onPreviousClick={setFirst}
+          onPerPageSelect={(first, max) => {
+            setFirst(first);
+            setMax(max);
+          }}
+          inputGroupName={"search"}
+          inputGroupOnEnter={(search) => {
+            setFilter(search);
+            resetToGroupRoot();
+          }}
+          inputGroupPlaceholder={
+            isPickingOrganization
+              ? t("searchForOrganizations")
+              : t("searchForGroups")
+          }
+        >
+          <Breadcrumb>
+            {organization && (
+              <>
+                <BreadcrumbItem key="organizations">
+                  <Button variant="link" onClick={() => selectOrganization()}>
+                    {t("organizations")}
+                  </Button>
+                </BreadcrumbItem>
+                <BreadcrumbItem key="organization">
+                  {navigation.length > 0 ? (
+                    <Button variant="link" onClick={resetToGroupRoot}>
+                      {organization.name}
+                    </Button>
+                  ) : (
+                    organization.name
+                  )}
+                </BreadcrumbItem>
+              </>
+            )}
+            {!identityProviderAlias && navigation.length > 0 && (
+              <BreadcrumbItem key="home">
+                <Button variant="link" onClick={resetToGroupRoot}>
+                  {t("groups")}
+                </Button>
+              </BreadcrumbItem>
+            )}
+            {navigation.map((group, i) => (
+              <BreadcrumbItem key={i}>
+                {navigation.length - 1 !== i && (
+                  <Button
+                    variant="link"
+                    onClick={() => {
+                      setGroupId(group.id);
+                      setNavigation([...navigation].slice(0, i));
+                      setFirst(0);
+                      setMax(10);
+                    }}
+                  >
+                    {group.name}
+                  </Button>
+                )}
+                {navigation.length - 1 === i && group.name}
+              </BreadcrumbItem>
+            ))}
+          </Breadcrumb>
+          {isPickingOrganization ? (
+            <>
+              <DataList aria-label={t("organizations")} isCompact>
+                {organizations.slice(0, max).map((organization) => (
+                  <OrganizationRow
+                    key={organization.id}
+                    organization={organization}
+                    onSelect={() => selectOrganization(organization)}
+                  />
+                ))}
+              </DataList>
+              {organizations.length === 0 && (
+                <ListEmptyState
+                  hasIcon={false}
+                  message={
+                    filter === ""
+                      ? t("noLinkedOrganizations")
+                      : t("noSearchResults")
+                  }
+                  instructions={
+                    filter === "" ? undefined : t("noSearchResultsInstructions")
+                  }
+                />
+              )}
+            </>
+          ) : (
+            <>
+              <DataList aria-label={t("groups")} isCompact>
+                {filter == ""
+                  ? groups.slice(0, max).map((group: SelectableGroup) => (
+                      <GroupRow
+                        key={group.id}
+                        group={group}
+                        isRowDisabled={isRowDisabled}
+                        onSelect={(group) => {
+                          setGroupId(group.id);
+                          setFirst(0);
+                        }}
+                        type={type}
+                        isSearching={false}
+                        selectedRows={selectedRows}
+                        setSelectedRows={setSelectedRows}
+                        canBrowse={canBrowse}
+                      />
+                    ))
+                  : groups
+                      .map((g) => deepGroup([g]))
+                      .flat()
+                      .filter((g) => isOrgGroups || g.access)
+                      .map((g) => (
+                        <GroupRow
+                          key={g.id}
+                          group={g}
+                          isRowDisabled={isRowDisabled}
+                          onSelect={(group) => {
+                            setGroupId(group.id);
+                            setFilter("");
+                            setFirst(0);
+                          }}
+                          type={type}
+                          isSearching
+                          selectedRows={selectedRows}
+                          setSelectedRows={setSelectedRows}
+                          canBrowse={false}
+                        />
+                      ))}
+              </DataList>
+              {groups.length === 0 && filter === "" && (
+                <ListEmptyState
+                  hasIcon={false}
+                  message={t("moveGroupEmpty")}
+                  instructions={
+                    isMove ? t("moveGroupEmptyInstructions") : undefined
+                  }
+                />
+              )}
+              {groups.length === 0 && filter !== "" && (
+                <ListEmptyState
+                  message={t("noSearchResults")}
+                  instructions={t("noSearchResultsInstructions")}
+                />
+              )}
+            </>
+          )}
+        </PaginatingTableToolbar>
+      </ModalBody>
+      <ModalFooter>
         <Button
           data-testid={`${text.ok}-button`}
           key="confirm"
           variant="primary"
-          form="group-form"
+          type="button"
           onClick={() => {
             onConfirm(
               type === "selectMany"
@@ -271,160 +427,8 @@ export const GroupPickerDialog = ({
           }
         >
           {t(text.ok)}
-        </Button>,
-      ]}
-    >
-      <PaginatingTableToolbar
-        count={count}
-        first={first}
-        max={max}
-        onNextClick={setFirst}
-        onPreviousClick={setFirst}
-        onPerPageSelect={(first, max) => {
-          setFirst(first);
-          setMax(max);
-        }}
-        inputGroupName={"search"}
-        inputGroupOnEnter={(search) => {
-          setFilter(search);
-          resetToGroupRoot();
-        }}
-        inputGroupPlaceholder={
-          isPickingOrganization
-            ? t("searchForOrganizations")
-            : t("searchForGroups")
-        }
-      >
-        <Breadcrumb>
-          {organization && (
-            <>
-              <BreadcrumbItem key="organizations">
-                <Button variant="link" onClick={() => selectOrganization()}>
-                  {t("organizations")}
-                </Button>
-              </BreadcrumbItem>
-              <BreadcrumbItem key="organization">
-                {navigation.length > 0 ? (
-                  <Button variant="link" onClick={resetToGroupRoot}>
-                    {organization.name}
-                  </Button>
-                ) : (
-                  organization.name
-                )}
-              </BreadcrumbItem>
-            </>
-          )}
-          {!identityProviderAlias && navigation.length > 0 && (
-            <BreadcrumbItem key="home">
-              <Button variant="link" onClick={resetToGroupRoot}>
-                {t("groups")}
-              </Button>
-            </BreadcrumbItem>
-          )}
-          {navigation.map((group, i) => (
-            <BreadcrumbItem key={i}>
-              {navigation.length - 1 !== i && (
-                <Button
-                  variant="link"
-                  onClick={() => {
-                    setGroupId(group.id);
-                    setNavigation([...navigation].slice(0, i));
-                    setFirst(0);
-                    setMax(10);
-                  }}
-                >
-                  {group.name}
-                </Button>
-              )}
-              {navigation.length - 1 === i && group.name}
-            </BreadcrumbItem>
-          ))}
-        </Breadcrumb>
-        {isPickingOrganization ? (
-          <>
-            <DataList aria-label={t("organizations")} isCompact>
-              {organizations.slice(0, max).map((organization) => (
-                <OrganizationRow
-                  key={organization.id}
-                  organization={organization}
-                  onSelect={() => selectOrganization(organization)}
-                />
-              ))}
-            </DataList>
-            {organizations.length === 0 && (
-              <ListEmptyState
-                hasIcon={false}
-                message={
-                  filter === ""
-                    ? t("noLinkedOrganizations")
-                    : t("noSearchResults")
-                }
-                instructions={
-                  filter === "" ? undefined : t("noSearchResultsInstructions")
-                }
-              />
-            )}
-          </>
-        ) : (
-          <>
-            <DataList aria-label={t("groups")} isCompact>
-              {filter == ""
-                ? groups.slice(0, max).map((group: SelectableGroup) => (
-                    <GroupRow
-                      key={group.id}
-                      group={group}
-                      isRowDisabled={isRowDisabled}
-                      onSelect={(group) => {
-                        setGroupId(group.id);
-                        setFirst(0);
-                      }}
-                      type={type}
-                      isSearching={false}
-                      selectedRows={selectedRows}
-                      setSelectedRows={setSelectedRows}
-                      canBrowse={canBrowse}
-                    />
-                  ))
-                : groups
-                    .map((g) => deepGroup([g]))
-                    .flat()
-                    .filter((g) => isOrgGroups || g.access)
-                    .map((g) => (
-                      <GroupRow
-                        key={g.id}
-                        group={g}
-                        isRowDisabled={isRowDisabled}
-                        onSelect={(group) => {
-                          setGroupId(group.id);
-                          setFilter("");
-                          setFirst(0);
-                        }}
-                        type={type}
-                        isSearching
-                        selectedRows={selectedRows}
-                        setSelectedRows={setSelectedRows}
-                        canBrowse={false}
-                      />
-                    ))}
-            </DataList>
-            {groups.length === 0 && filter === "" && (
-              <ListEmptyState
-                hasIcon={false}
-                message={t("moveGroupEmpty")}
-                instructions={
-                  isMove ? t("moveGroupEmptyInstructions") : undefined
-                }
-              />
-            )}
-            {groups.length === 0 && filter !== "" && (
-              <ListEmptyState
-                message={t("noSearchResults")}
-                instructions={t("noSearchResultsInstructions")}
-              />
-            )}
-          </>
-        )}
-      </PaginatingTableToolbar>
+        </Button>
+      </ModalFooter>
     </Modal>
   );
 };
@@ -463,11 +467,12 @@ const OrganizationRow = ({ organization, onSelect }: OrganizationRowProps) => {
           id="actions"
           aria-labelledby={labelId}
           aria-label={t("organization")}
-          isPlainButtonAction
         >
-          <Button variant="link" aria-label={t("select")}>
-            <AngleRightIcon />
-          </Button>
+          <Button
+            icon={<AngleRightIcon />}
+            variant="link"
+            aria-label={t("select")}
+          />
         </DataListAction>
       </DataListItemRow>
     </DataListItem>
@@ -538,18 +543,14 @@ const GroupRow = ({
             className="kc-join-group-modal-check"
             data-testid={`${group.name}-check`}
             aria-label={group.name}
-            checked={group.checked}
+            isChecked={!!selectedRows.find((r) => r.id === group.id)}
             isDisabled={isRowDisabled(group)}
             onChange={(_event, checked) => {
-              group.checked = checked;
-              let newSelectedRows: SelectableGroup[] = [];
-              if (!group.checked) {
-                newSelectedRows = selectedRows.filter((r) => r.id !== group.id);
-              } else {
-                newSelectedRows = [...selectedRows, group];
-              }
-
-              setSelectedRows(newSelectedRows);
+              setSelectedRows(
+                checked
+                  ? [...selectedRows, { ...group, checked: true }]
+                  : selectedRows.filter((r) => r.id !== group.id),
+              );
             }}
             aria-labelledby={`select-${group.name}`}
           />
@@ -573,12 +574,13 @@ const GroupRow = ({
           id="actions"
           aria-labelledby={`select-${group.name}`}
           aria-label={t("groupName")}
-          isPlainButtonAction
         >
           {(canBrowse || type === "selectOne") && group.subGroupCount !== 0 && (
-            <Button variant="link" aria-label={t("select")}>
-              <AngleRightIcon />
-            </Button>
+            <Button
+              icon={<AngleRightIcon />}
+              variant="link"
+              aria-label={t("select")}
+            />
           )}
         </DataListAction>
       </DataListItemRow>

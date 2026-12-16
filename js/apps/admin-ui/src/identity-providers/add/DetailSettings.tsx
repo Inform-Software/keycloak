@@ -18,11 +18,9 @@ import {
   Divider,
   DropdownItem,
   Form,
-  PageSection,
   Tab,
   TabTitleText,
-  Tabs,
-  Text,
+  Content,
   ToolbarItem,
 } from "@patternfly/react-core";
 import { useMemo, useState } from "react";
@@ -35,6 +33,8 @@ import {
 } from "react-hook-form";
 import { useTranslation } from "react-i18next";
 import { Link, useNavigate } from "react-router-dom";
+import { AdminPageContent } from "../../components/page/AdminPage";
+import { AdminTabs } from "../../components/routable-tabs/AdminTabs";
 import { useAdminClient } from "../../admin-client";
 import { useConfirmDialog } from "../../components/confirm-dialog/ConfirmDialog";
 import { DynamicComponents } from "../../components/dynamic/DynamicComponents";
@@ -86,6 +86,10 @@ import DefaultTrustSettings from "./DefaultTrustSettings";
 import { IdpDomainsTab } from "./IdpDomainsTab";
 import { IdpOrganizationsTab } from "./IdpOrganizationsTab";
 import Oid4VpSettings from "./Oid4VpSettings";
+import {
+  toRequestedCredentialsForm,
+  toRequestedCredentialsJson,
+} from "./requestedCredentials";
 
 type HeaderProps = {
   onChange: (value: boolean) => void;
@@ -302,6 +306,12 @@ export default function DetailSettings() {
       Object.entries(p.config).map(([key, value]) => [beerify(key), value]),
     );
 
+    if (p.providerId === "oid4vp") {
+      transformedConfig.requestedCredentials = toRequestedCredentialsForm(
+        transformedConfig.requestedCredentials,
+      );
+    }
+
     if (p.providerId?.includes("saml")) {
       // Header (outside the Controller) reads these to show Reload/Import keys,
       // and the server treats an absent value as true.
@@ -378,18 +388,21 @@ export default function DetailSettings() {
       tab,
     });
 
-  const useTab = (tab: IdentityProviderTab) => useRoutableTab(toTab(tab));
-
-  const settingsTab = useTab("settings");
-  const mappersTab = useTab("mappers");
-  const organizationsTab = useTab("organizations");
-  const permissionsTab = useTab("permissions");
-  const eventsTab = useTab("events");
+  const settingsTab = useRoutableTab(toTab("settings"));
+  const mappersTab = useRoutableTab(toTab("mappers"));
+  const organizationsTab = useRoutableTab(toTab("organizations"));
+  const permissionsTab = useRoutableTab(toTab("permissions"));
+  const eventsTab = useRoutableTab(toTab("events"));
 
   const save = async (savedProvider?: IdentityProviderRepresentation) => {
     const p = convertFormValuesToObject<IdentityProviderRepresentation>(
       savedProvider || getValues(),
     );
+    if (providerId === "oid4vp" && p.config?.requestedCredentials) {
+      p.config.requestedCredentials = toRequestedCredentialsJson(
+        p.config.requestedCredentials,
+      );
+    }
     const origAuthnContextClassRefs = p.config?.authnContextClassRefs;
     if (p.config?.authnContextClassRefs)
       p.config.authnContextClassRefs = JSON.stringify(
@@ -579,7 +592,7 @@ export default function DetailSettings() {
       panel: (
         <>
           <DiscoverySettings readOnly={false} isOIDC={isOIDC} />
-          <Form isHorizontal className="pf-v5-u-py-lg">
+          <Form isHorizontal className="pf-v6-u-py-lg">
             <Divider />
             <OIDCAuthentication create={false} />
           </Form>
@@ -593,11 +606,13 @@ export default function DetailSettings() {
       panel: (
         <>
           <DiscoverySettings readOnly={false} isOIDC={isOIDC} />
-          <Form isHorizontal className="pf-v5-u-py-lg">
+          <Form isHorizontal className="pf-v6-u-py-lg">
             <Divider />
             <OIDCAuthentication create={false} />
           </Form>
-          <UserProfileClaimsSettings />
+          <Form isHorizontal className="pf-v6-u-py-lg">
+            <UserProfileClaimsSettings />
+          </Form>
           <ExtendedOAuth2Settings />
         </>
       ),
@@ -607,12 +622,12 @@ export default function DetailSettings() {
       isHidden: !isJWTAuthorizationGrantSupported,
       panel: (
         <>
-          <Text className="pf-v5-u-pb-lg">
+          <Content component="p" className="pf-v6-u-pb-lg">
             {t("authorizationGrantSettingsHelp")}
-          </Text>
+          </Content>
           <Form
             isHorizontal
-            className="pf-v5-u-py-lg"
+            className="pf-v6-u-py-lg"
             onSubmit={handleSubmit(save)}
           >
             <DefaultSwitchControl
@@ -635,7 +650,7 @@ export default function DetailSettings() {
       panel: (
         <Form
           isHorizontal
-          className="pf-v5-u-py-lg"
+          className="pf-v6-u-py-lg"
           onSubmit={handleSubmit(save)}
         >
           <SpiffeSettings />
@@ -654,7 +669,7 @@ export default function DetailSettings() {
       panel: (
         <Form
           isHorizontal
-          className="pf-v5-u-py-lg"
+          className="pf-v6-u-py-lg"
           onSubmit={handleSubmit(save)}
         >
           <JWTAuthorizationGrantSettings />
@@ -673,7 +688,7 @@ export default function DetailSettings() {
       panel: (
         <Form
           isHorizontal
-          className="pf-v5-u-py-lg"
+          className="pf-v6-u-py-lg"
           onSubmit={handleSubmit(save)}
         >
           <KubernetesSettings />
@@ -692,7 +707,7 @@ export default function DetailSettings() {
       panel: (
         <Form
           isHorizontal
-          className="pf-v5-u-py-lg"
+          className="pf-v6-u-py-lg"
           onSubmit={handleSubmit(save)}
         >
           <DefaultTrustSettings />
@@ -802,8 +817,8 @@ export default function DetailSettings() {
         )}
       />
 
-      <PageSection variant="light" className="pf-v5-u-p-0">
-        <RoutableTabs isBox defaultLocation={toTab("settings")}>
+      <AdminPageContent>
+        <RoutableTabs defaultLocation={toTab("settings")}>
           <Tab
             id="settings"
             title={<TabTitleText>{t("settings")}</TabTitleText>}
@@ -811,93 +826,92 @@ export default function DetailSettings() {
           >
             <ScrollForm
               label={t("jumpToSection")}
-              className="pf-v5-u-px-lg"
+              className="pf-v6-u-px-lg"
               sections={sections}
             />
           </Tab>
-          <Tab
-            id="mappers"
-            isHidden={
-              isSPIFFE ||
-              isKubernetes ||
-              isJWTAuthorizationGrant ||
-              isDefaultTrust
-            }
-            data-testid="mappers-tab"
-            title={<TabTitleText>{t("mappers")}</TabTitleText>}
-            {...mappersTab}
-          >
-            <KeycloakDataTable
-              emptyState={
-                <ListEmptyState
-                  message={t("noMappers")}
-                  instructions={t("noMappersInstructions")}
-                  primaryActionText={t("addMapper")}
-                  onPrimaryAction={() =>
-                    void navigate(
-                      toIdentityProviderAddMapper({
-                        realm,
-                        alias: alias!,
-                        providerId: provider.providerId!,
-                        tab: "mappers",
-                      }),
-                    )
+          {!isSPIFFE &&
+            !isKubernetes &&
+            !isJWTAuthorizationGrant &&
+            !isDefaultTrust && (
+              <Tab
+                id="mappers"
+                data-testid="mappers-tab"
+                title={<TabTitleText>{t("mappers")}</TabTitleText>}
+                {...mappersTab}
+              >
+                <KeycloakDataTable
+                  emptyState={
+                    <ListEmptyState
+                      message={t("noMappers")}
+                      instructions={t("noMappersInstructions")}
+                      primaryActionText={t("addMapper")}
+                      onPrimaryAction={() =>
+                        void navigate(
+                          toIdentityProviderAddMapper({
+                            realm,
+                            alias: alias!,
+                            providerId: provider.providerId!,
+                            tab: "mappers",
+                          }),
+                        )
+                      }
+                    />
                   }
+                  loader={loader}
+                  key={key}
+                  ariaLabelKey="mappersList"
+                  searchPlaceholderKey="searchForMapper"
+                  toolbarItem={
+                    <ToolbarItem>
+                      <Button
+                        id="add-mapper-button"
+                        component={(props) => (
+                          <Link
+                            {...props}
+                            to={toIdentityProviderAddMapper({
+                              realm,
+                              alias: alias!,
+                              providerId: provider.providerId!,
+                              tab: "mappers",
+                            })}
+                          />
+                        )}
+                        data-testid="addMapper"
+                      >
+                        {t("addMapper")}
+                      </Button>
+                    </ToolbarItem>
+                  }
+                  columns={[
+                    {
+                      name: "name",
+                      displayKey: "name",
+                      cellRenderer: (row) => (
+                        <MapperLink {...row} provider={provider} />
+                      ),
+                    },
+                    {
+                      name: "category",
+                      displayKey: "category",
+                    },
+                    {
+                      name: "type",
+                      displayKey: "type",
+                    },
+                  ]}
+                  actions={[
+                    {
+                      title: t("delete"),
+                      onRowClick: (mapper) => {
+                        setSelectedMapper(mapper);
+                        toggleDeleteMapperDialog();
+                      },
+                    } as Action<IdPWithMapperAttributes>,
+                  ]}
                 />
-              }
-              loader={loader}
-              key={key}
-              ariaLabelKey="mappersList"
-              searchPlaceholderKey="searchForMapper"
-              toolbarItem={
-                <ToolbarItem>
-                  <Button
-                    id="add-mapper-button"
-                    component={(props) => (
-                      <Link
-                        {...props}
-                        to={toIdentityProviderAddMapper({
-                          realm,
-                          alias: alias!,
-                          providerId: provider.providerId!,
-                          tab: "mappers",
-                        })}
-                      />
-                    )}
-                    data-testid="addMapper"
-                  >
-                    {t("addMapper")}
-                  </Button>
-                </ToolbarItem>
-              }
-              columns={[
-                {
-                  name: "name",
-                  displayKey: "name",
-                  cellRenderer: (row) => (
-                    <MapperLink {...row} provider={provider} />
-                  ),
-                },
-                {
-                  name: "category",
-                  displayKey: "category",
-                },
-                {
-                  name: "type",
-                  displayKey: "type",
-                },
-              ]}
-              actions={[
-                {
-                  title: t("delete"),
-                  onRowClick: (mapper) => {
-                    setSelectedMapper(mapper);
-                    toggleDeleteMapperDialog();
-                  },
-                } as Action<IdPWithMapperAttributes>,
-              ]}
-            />
-          </Tab>
+              </Tab>
+            )}
           {(provider.organizationLinks?.length ?? 0) > 0 && (
             <Tab
               id="organizations"
@@ -905,7 +919,7 @@ export default function DetailSettings() {
               title={<TabTitleText>{t("organizations")}</TabTitleText>}
               {...organizationsTab}
             >
-              <Tabs
+              <AdminTabs
                 activeKey={orgSubTab}
                 onSelect={(_, key) => setOrgSubTab(key as string)}
                 mountOnEnter
@@ -924,7 +938,7 @@ export default function DetailSettings() {
                 >
                   <IdpDomainsTab alias={alias} />
                 </Tab>
-              </Tabs>
+              </AdminTabs>
             </Tab>
           )}
           {isFeatureEnabled(Feature.AdminFineGrainedAuthz) && (
@@ -950,7 +964,7 @@ export default function DetailSettings() {
               </Tab>
             )}
         </RoutableTabs>
-      </PageSection>
+      </AdminPageContent>
     </FormProvider>
   );
 }

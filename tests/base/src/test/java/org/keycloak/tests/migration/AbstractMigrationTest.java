@@ -198,7 +198,7 @@ public abstract class AbstractMigrationTest {
         assertThat("Login theme modified for test purposes", rep.getLoginTheme(), anyOf(nullValue(), equalTo(PREFERRED_DEFAULT_LOGIN_THEME)));
         Assertions.assertNull(rep.getEmailTheme(), "Email theme was not modified");
         // there should be either new default or left null if not set
-        assertThat("Account theme was not modified", rep.getAccountTheme(), anyOf(equalTo("keycloak.v2"), nullValue()));
+        assertThat("Account theme was not modified", rep.getAccountTheme(), anyOf(equalTo("keycloak.v4"), nullValue()));
         // check the client theme is also removed
         List<ClientRepresentation> client = realm.clients().findByClientId("migration-saml-client");
         Assertions.assertNotNull(client, "migration-saml-client client is missing");
@@ -510,6 +510,24 @@ public abstract class AbstractMigrationTest {
         assertClientLoginTheme(migrationRealm, "migration-test-client", PREFERRED_DEFAULT_LOGIN_THEME);
         assertClientLoginTheme(migrationRealm, "broker", "keycloak-custom");
         assertClientLoginTheme(migrationRealm, "admin-cli", null);
+
+        List<ComponentRepresentation> policies = migrationRealm.components()
+                .query(null, "org.keycloak.services.clientregistration.policy.ClientRegistrationPolicy");
+        assertTrue(policies.stream().noneMatch(p -> "default-roles".equals(p.getProviderId())
+                || "allowed-protocol-mappers".equals(p.getProviderId())), "Retired client registration policies must be removed");
+        assertTrue(policies.stream().anyMatch(p -> "trusted-hosts".equals(p.getProviderId()) && "anonymous".equals(p.getSubType())),
+                "Anonymous Trusted Hosts policy must be retained");
+
+        Assertions.assertEquals("keycloak.v4", migrationRealm.toRepresentation().getAccountTheme(),
+                "Legacy account theme was not migrated to keycloak.v4");
+        Assertions.assertNull(migrationRealm2.toRepresentation().getAccountTheme(),
+                "Unset account theme should be preserved");
+        Assertions.assertNull(realmWithUnsetTheme.toRepresentation().getAccountTheme(),
+                "Unset account theme should be preserved");
+        Set<String> removedEvents = Set.of("VALIDATE_ACCESS_TOKEN", "VALIDATE_ACCESS_TOKEN_ERROR", "UPDATE_PASSWORD",
+                "UPDATE_PASSWORD_ERROR", "UPDATE_TOTP", "UPDATE_TOTP_ERROR", "REMOVE_TOTP", "REMOVE_TOTP_ERROR");
+        Assertions.assertTrue(migrationRealm.toRepresentation().getEnabledEventTypes().stream().noneMatch(removedEvents::contains),
+                "Removed events present in the realm");
     }
 
     private void testClientContainsExpectedClientScopes() {

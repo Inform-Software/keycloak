@@ -7,6 +7,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.function.Consumer;
 
+import org.keycloak.email.EmailSenderProvider;
 import org.keycloak.models.jpa.entities.RealmAttributes;
 import org.keycloak.representations.idm.ClientPoliciesRepresentation;
 import org.keycloak.representations.idm.ClientPolicyRepresentation;
@@ -275,6 +276,7 @@ public class RealmBuilder extends Builder<RealmRepresentation> {
         config.put("host", host);
         config.put("port", Integer.toString(port));
         config.put("from", from);
+        config.put(EmailSenderProvider.CONFIG_ALLOW_UTF8, Boolean.TRUE.toString());
         rep.setSmtpServer(config);
         return this;
     }
@@ -349,6 +351,11 @@ public class RealmBuilder extends Builder<RealmRepresentation> {
         return this;
     }
 
+    public RealmBuilder accessCodeLifespanLogin(int accessCodeLifespanLogin) {
+        rep.setAccessCodeLifespanLogin(accessCodeLifespanLogin);
+        return this;
+    }
+
     public RealmBuilder actionTokenGeneratedByUserLifespan(int actionTokenGeneratedByUserLifespan) {
         rep.setActionTokenGeneratedByUserLifespan(actionTokenGeneratedByUserLifespan);
         return this;
@@ -416,6 +423,11 @@ public class RealmBuilder extends Builder<RealmRepresentation> {
 
     public RealmBuilder passwordPolicy(String passwordPolicy) {
         rep.setPasswordPolicy(passwordPolicy);
+        return this;
+    }
+
+    public RealmBuilder userManagedAccessAllowed(boolean userManagedAccessAllowed) {
+        rep.setUserManagedAccessAllowed(userManagedAccessAllowed);
         return this;
     }
 

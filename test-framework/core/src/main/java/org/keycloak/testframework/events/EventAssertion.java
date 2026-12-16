@@ -2,7 +2,6 @@ package org.keycloak.testframework.events;
 
 import java.util.Set;
 
-import org.keycloak.OAuth2Constants;
 import org.keycloak.authentication.authenticators.client.ClientIdAndSecretAuthenticator;
 import org.keycloak.events.Details;
 import org.keycloak.events.EventType;
@@ -33,6 +32,11 @@ public class EventAssertion {
         this.event = event;
     }
 
+    private static boolean isError(EventRepresentation event) {
+        // a custom event type is not required to have an _ERROR counterpart, a failed event then only has an error
+        return event.getType().endsWith("_ERROR") || event.getError() != null;
+    }
+
     /**
      * Assert an expected successfull event
      *
@@ -40,7 +44,7 @@ public class EventAssertion {
      * @return
      */
     public static EventAssertion assertSuccess(EventRepresentation event) {
-        Assertions.assertFalse(event.getType().endsWith("_ERROR"), "Expected successful event");
+        Assertions.assertFalse(isError(event), "Expected successful event");
         return new EventAssertion(event);
     }
 
@@ -51,7 +55,7 @@ public class EventAssertion {
      * @return
      */
     public static EventAssertion assertError(EventRepresentation event) {
-        Assertions.assertTrue(event.getType().endsWith("_ERROR"), "Expected error event");
+        Assertions.assertTrue(isError(event), "Expected error event");
         return new EventAssertion(event);
     }
 
@@ -146,20 +150,6 @@ public class EventAssertion {
     }
 
     /**
-     * Assert an expected CLIENT_LOGIN event
-     *
-     * @param event the event to assert
-     * @return
-     */
-    public static EventAssertion expectClientLoginSuccess(EventRepresentation event) {
-        return assertSuccess(event)
-                .type(EventType.CLIENT_LOGIN)
-                .hasSessionId()
-                .details(Details.CLIENT_AUTH_METHOD, ClientIdAndSecretAuthenticator.PROVIDER_ID)
-                .details(Details.GRANT_TYPE, OAuth2Constants.CLIENT_CREDENTIALS);
-    }
-
-    /**
      * Assert an expected REFRESH_TOKEN event
      *
      * @param event the event to assert
@@ -234,7 +224,8 @@ public class EventAssertion {
      * @return
      */
     public EventAssertion type(EventType type) {
-        Assertions.assertEquals(type, EventType.valueOf(event.getType()));
+        // compares the names, as custom event types are only registered in the server
+        Assertions.assertEquals(type.name(), event.getType());
         return this;
     }
 

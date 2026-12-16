@@ -6,6 +6,7 @@ import { useState } from "react";
 import { Controller, useFormContext } from "react-hook-form";
 import { useTranslation } from "react-i18next";
 import { useAdminClient } from "../../../admin-client";
+import { MissingPolicyReference } from "../../../components/MissingPolicyReference";
 import { DefaultSwitchControl } from "../../../components/SwitchControl";
 import {
   AddRoleButton,
@@ -33,21 +34,21 @@ export const Role = () => {
   useFetch(
     async () => {
       if (values && values.length > 0) {
-        const roles = await Promise.all(
-          values.map((r) => adminClient.roles.findOneById({ id: r.id })),
-        );
         return Promise.all(
-          roles
-            // A role deleted since it was selected comes back as null.
-            .filter((role) => role !== null)
-            .map(async (role) => ({
+          values.map(async ({ id }) => {
+            const role = await adminClient.roles.findOneById({ id });
+            if (!role) {
+              return { role: { id } };
+            }
+            return {
               role,
               client: role.clientRole
                 ? ((await adminClient.clients.findOne({
                     id: role.containerId!,
                   })) ?? undefined)
                 : undefined,
-            })),
+            };
+          }),
         );
       }
       return Promise.resolve([]);
@@ -60,7 +61,7 @@ export const Role = () => {
     <>
       <FormGroup
         label={t("roles")}
-        labelIcon={
+        labelHelp={
           <HelpItem helpText={t("policyRolesHelp")} fieldLabelId="roles" />
         }
         fieldId="roles"
@@ -113,10 +114,17 @@ export const Role = () => {
             <Tbody>
               {selectedRoles.map((row, index) => (
                 <Tr key={row.role.id}>
-                  <Td>
-                    <ServiceRole role={row.role} client={row.client} />
+                  <Td dataLabel={t("roles")}>
+                    {row.role.name === undefined ? (
+                      <MissingPolicyReference
+                        id={row.role.id}
+                        label={t("missingRole")}
+                      />
+                    ) : (
+                      <ServiceRole role={row.role} client={row.client} />
+                    )}
                   </Td>
-                  <Td>
+                  <Td dataLabel={t("required")}>
                     <Controller
                       name={`roles.${index}.required`}
                       defaultValue={false}
@@ -132,7 +140,7 @@ export const Role = () => {
                       )}
                     />
                   </Td>
-                  <Td>
+                  <Td isActionCell>
                     <Button
                       variant="link"
                       className="keycloak__client-authorization__policy-row-remove"

@@ -5,9 +5,9 @@ import {
   useFetch,
 } from "@keycloak/keycloak-ui-shared";
 import {
+  Label,
+  LabelGroup,
   Button,
-  Chip,
-  ChipGroup,
   FormGroup,
   MenuToggle,
   Select,
@@ -18,13 +18,15 @@ import {
   TextInputGroupMain,
   TextInputGroupUtilities,
 } from "@patternfly/react-core";
+
 import { TimesIcon } from "@patternfly/react-icons";
 import { debounce } from "lodash-es";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Controller, useFormContext } from "react-hook-form";
 import { useTranslation } from "react-i18next";
 import { useAdminClient } from "../../admin-client";
 import useToggle from "../../utils/useToggle";
+import { MissingPolicyReference } from "../MissingPolicyReference";
 import type { ComponentProps } from "../dynamic/components";
 
 type UserSelectVariant = "typeaheadMulti" | "typeahead";
@@ -32,6 +34,7 @@ type UserSelectVariant = "typeaheadMulti" | "typeahead";
 type UserSelectProps = Omit<ComponentProps, "convertToName"> & {
   variant?: UserSelectVariant;
   isRequired?: boolean;
+  showMissing?: boolean;
 };
 
 const USER_SEARCH_LIMIT = 20;
@@ -51,6 +54,7 @@ export const UserSelect = ({
   defaultValue,
   isRequired,
   variant = "typeaheadMulti",
+  showMissing = false,
 }: UserSelectProps) => {
   const { adminClient } = useAdminClient();
 
@@ -73,15 +77,16 @@ export const UserSelect = ({
   const [search, setSearch] = useState("");
   const textInputRef = useRef<HTMLInputElement>();
 
-  const debounceFn = useCallback(
-    debounce((value: string) => {
-      setFirst(0);
-      setHasMore(false);
-      setLoadingMore(false);
-      setPageUsers([]);
-      setExactMatch(undefined);
-      setSearch(value);
-    }, 500),
+  const debounceFn = useMemo(
+    () =>
+      debounce((value: string) => {
+        setFirst(0);
+        setHasMore(false);
+        setLoadingMore(false);
+        setPageUsers([]);
+        setExactMatch(undefined);
+        setSearch(value);
+      }, 500),
     [],
   );
 
@@ -92,7 +97,10 @@ export const UserSelect = ({
       }
 
       const foundUsers = await Promise.all(
-        values.map((id) => adminClient.users.findOne({ id })),
+        values.map(async (id) => {
+          const user = await adminClient.users.findOne({ id });
+          return user ?? (showMissing ? { id } : null);
+        }),
       );
 
       return foundUsers.filter((user) => user !== null);
@@ -172,12 +180,12 @@ export const UserSelect = ({
     <FormGroup
       label={t(label!)}
       isRequired={isRequired}
-      labelIcon={
+      labelHelp={
         <HelpItem
           helpText={
             <>
               <p>{helpText}</p>
-              <p className="pf-v5-u-mt-sm">{t("userSelectSearchHelp")}</p>
+              <p className="pf-v6-u-mt-sm">{t("userSelectSearchHelp")}</p>
             </>
           }
           fieldLabelId={t(label!)}
@@ -231,12 +239,13 @@ export const UserSelect = ({
                   >
                     {variant === "typeaheadMulti" &&
                       Array.isArray(field.value) && (
-                        <ChipGroup aria-label="Current selections">
+                        <LabelGroup aria-label="Current selections">
                           {field.value.map(
                             (selection: string, index: number) => (
-                              <Chip
+                              <Label
+                                variant="outline"
                                 key={index}
-                                onClick={(ev) => {
+                                onClose={(ev) => {
                                   ev.stopPropagation();
                                   field.onChange(
                                     field.value.filter(
@@ -245,19 +254,27 @@ export const UserSelect = ({
                                   );
                                 }}
                               >
-                                {
-                                  users.find((u) => u.id === selection)
-                                    ?.username
-                                }
-                              </Chip>
+                                {users.find((u) => u.id === selection)
+                                  ?.username ??
+                                  (showMissing &&
+                                    selectedUsers.some(
+                                      (user) => user.id === selection,
+                                    ) && (
+                                      <MissingPolicyReference
+                                        id={selection}
+                                        label={t("missingUser")}
+                                      />
+                                    ))}
+                              </Label>
                             ),
                           )}
-                        </ChipGroup>
+                        </LabelGroup>
                       )}
                   </TextInputGroupMain>
                   <TextInputGroupUtilities>
                     {!!search && (
                       <Button
+                        icon={<TimesIcon aria-hidden />}
                         variant="plain"
                         onClick={() => {
                           debounceFn.cancel();
@@ -272,9 +289,7 @@ export const UserSelect = ({
                           textInputRef.current?.focus();
                         }}
                         aria-label="Clear input value"
-                      >
-                        <TimesIcon aria-hidden />
-                      </Button>
+                      />
                     )}
                   </TextInputGroupUtilities>
                 </TextInputGroup>

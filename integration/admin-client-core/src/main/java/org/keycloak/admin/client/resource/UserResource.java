@@ -34,6 +34,7 @@ import jakarta.ws.rs.core.MediaType;
 import jakarta.ws.rs.core.Response;
 
 import org.keycloak.representations.idm.CredentialRepresentation;
+import org.keycloak.representations.idm.FederatedIdentityLinkRepresentation;
 import org.keycloak.representations.idm.FederatedIdentityRepresentation;
 import org.keycloak.representations.idm.GroupRepresentation;
 import org.keycloak.representations.idm.UserRepresentation;
@@ -182,24 +183,6 @@ public interface UserResource {
     void resetPassword(CredentialRepresentation credentialRepresentation);
 
     /**
-     * Use executeActionsEmail and pass in the UPDATE_PASSWORD required action
-     *
-     */
-    @PUT
-    @Path("reset-password-email")
-    @Deprecated
-    void resetPasswordEmail();
-
-    /**
-     * Use executeActionsEmail and pass in the UPDATE_PASSWORD required action
-     *
-     */
-    @PUT
-    @Path("reset-password-email")
-    @Deprecated
-    void resetPasswordEmail(@QueryParam("client_id") String clientId);
-
-    /**
      * Sends an email to the user with a link within it.  If they click on the link they will be asked to perform some actions
      * i.e. {@code VERIFY_EMAIL, UPDATE_PROFILE, CONFIGURE_TOTP, UPDATE_PASSWORD, TERMS_AND_CONDITIONS}, etc.
      *
@@ -313,6 +296,11 @@ public interface UserResource {
     @Path("federated-identity/{provider}")
     @DELETE
     void removeFederatedIdentity(final @PathParam("provider") String provider);
+
+    @GET
+    @Path("federated-identity-links")
+    List<FederatedIdentityLinkRepresentation> getFederatedIdentityLinks(@QueryParam("linked") Boolean linked,
+            @QueryParam("search") String search, @QueryParam("first") Integer firstResult, @QueryParam("max") Integer maxResults);
 
     @Path("role-mappings")
     RoleMappingResource roles();

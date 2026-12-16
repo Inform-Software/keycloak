@@ -36,6 +36,7 @@ import org.keycloak.representations.AccessToken;
 import org.keycloak.representations.AccessTokenResponse;
 import org.keycloak.representations.idm.OAuth2ErrorRepresentation;
 import org.keycloak.representations.idm.RealmRepresentation;
+import org.keycloak.representations.oidc.TokenMetadataRepresentation;
 import org.keycloak.testsuite.AbstractKeycloakTest;
 import org.keycloak.testsuite.AssertEvents;
 import org.keycloak.testsuite.arquillian.annotation.DisableFeature;
@@ -57,6 +58,7 @@ import static org.keycloak.testsuite.auth.page.AuthRealm.TEST;
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.Matchers.instanceOf;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -288,7 +290,7 @@ public class SubjectImpersonationTokenExchangeV1Test extends AbstractKeycloakTes
             AccessTokenResponse accessTokenResponse = response.readEntity(AccessTokenResponse.class);
             String exchangedTokenString = accessTokenResponse.getToken();
             JsonNode json = oauth.doIntrospectionAccessTokenRequest(exchangedTokenString).asJsonNode();
-            assertTrue(json.get("active").asBoolean());
+            assertTrue(json.get(TokenMetadataRepresentation.ACTIVE).asBoolean());
             assertEquals("impersonated-user", json.get("preferred_username").asText());
             assertEquals(userId, json.get("act").get("sub").asText());
             assertEquals("user", json.get("act").get("preferred_username").asText());
@@ -309,10 +311,7 @@ public class SubjectImpersonationTokenExchangeV1Test extends AbstractKeycloakTes
             AccessTokenResponse accessTokenResponse = response.readEntity(AccessTokenResponse.class);
             String exchangedTokenString = accessTokenResponse.getToken();
             JsonNode json = oauth.doIntrospectionAccessTokenRequest(exchangedTokenString).asJsonNode();
-            assertTrue(json.get("active").asBoolean());
-            assertEquals("impersonated-user", json.get("preferred_username").asText());
-            assertEquals(userId, json.get("act").get("sub").asText());
-            assertEquals("user", json.get("act").get("preferred_username").asText());
+            assertFalse(json.get(TokenMetadataRepresentation.ACTIVE).asBoolean());
         }
     }
 

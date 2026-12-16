@@ -1,4 +1,4 @@
-import { test } from "@playwright/test";
+import { expect, test } from "@playwright/test";
 import { v4 as uuid } from "uuid";
 import adminClient from "../utils/AdminClient.ts";
 import { DEFAULT_REALM } from "../utils/constants.ts";
@@ -20,7 +20,7 @@ import {
   fillRealmName,
   goToRealmSection,
   getTextArea,
-  assertTextAreaContains,
+  assertTextAreaValue,
 } from "./realm.ts";
 
 const testRealmName = `Test-realm-${uuid()}`;
@@ -123,12 +123,17 @@ test.describe.serial("Realm tests", () => {
 
   test("should disable preview if json very long", async ({ page }) => {
     await page.getByTestId("create").click();
-    await getTextArea(page).fill("{}");
-    await assertTextAreaContains(page, "{}");
+    await assertRequiredFieldError(page, "realm");
+    const editor = getTextArea(page);
+    // The validation re-render can swallow the filled value; retry until it sticks.
+    await expect(async () => {
+      await editor.fill("{}");
+      await expect(editor).toHaveValue("{}", { timeout: 1_000 });
+    }).toPass();
 
     const s = '"attribute-name": "attribute-value",';
-    await getTextArea(page).fill(`{${s.repeat(3000)}"final":"value"}`);
-    await assertTextAreaContains(
+    await editor.fill(`{${s.repeat(3000)}"final":"value"}`);
+    await assertTextAreaValue(
       page,
       "Preview disabled because content is too long.",
     );

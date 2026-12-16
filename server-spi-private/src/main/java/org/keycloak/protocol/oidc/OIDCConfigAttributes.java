@@ -41,9 +41,6 @@ public final class OIDCConfigAttributes {
 
     public static final String USE_JWKS_STRING = "use.jwks.string";
 
-    public static final String EXCLUDE_SESSION_STATE_FROM_AUTH_RESPONSE = "exclude.session.state.from.auth.response";
-    public static final String EXCLUDE_ISSUER_FROM_AUTH_RESPONSE = "exclude.issuer.from.auth.response";
-
     public static final String USE_MTLS_HOK_TOKEN = "tls.client.certificate.bound.access.tokens";
 
     public static final String DPOP_BOUND_ACCESS_TOKENS = "dpop.bound.access.tokens";
@@ -74,11 +71,7 @@ public final class OIDCConfigAttributes {
 
     public static final String LOGOUT_CONFIRMATION_ENABLED = "logout.confirmation.enabled";
 
-    public static final String USE_REFRESH_TOKEN_FOR_CLIENT_CREDENTIALS_GRANT = "client_credentials.use_refresh_token";
-
     public static final String USE_REFRESH_TOKEN = "use.refresh.tokens";
-
-    public static final String USE_LOWER_CASE_IN_TOKEN_RESPONSE = "token.response.type.bearer.lower-case";
 
     public static final String USE_RFC9068_ACCESS_TOKEN_HEADER_TYPE = "access.token.header.type.rfc9068";
 
@@ -107,10 +100,6 @@ public final class OIDCConfigAttributes {
     public static final String TOS_URI = "tosUri";
     public static final String POLICY_URI = "policyUri";
     public static final String SECTOR_IDENTIFIER_URI = "sectorIdentifierUri";
-
-    public static final String ALLOW_TOKEN_INTROSPECTION_WITHOUT_AUDIENCE_CHECK = "allow.token.introspection.without.audience.check";
-
-    public static final String ALLOW_USERINFO_WITH_LIGHTWEIGHT_ACCESS_TOKEN = "allow.userinfo.with.lightweight.access.token";
 
     public static final String ALLOW_OIDC_PARAMS_IN_REDIRECT_URIS = "allow.oidc.params.in.redirect.uris";
 

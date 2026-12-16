@@ -1,4 +1,3 @@
-import { Spinner } from "@patternfly/react-core";
 import Keycloak from "keycloak-js";
 import {
   PropsWithChildren,
@@ -11,12 +10,28 @@ import {
   useState,
 } from "react";
 import { AlertProvider } from "../alerts/Alerts";
+import { LoadingSpinner } from "../controls/LoadingSpinner";
 import { stripForeignAuthResponse } from "../utils/stripForeignAuthResponse";
 import { ErrorPage } from "./ErrorPage";
 import { Help } from "./HelpContext";
 import { BaseEnvironment } from "./environment";
 
 const ACTION_UPDATE = "action-update";
+
+/**
+ * keycloak-js updates the URL with `history.replaceState` after an OAuth
+ * callback (query cleanup with `responseMode: "query"`, or hash restore for
+ * hash routers). That does not fire `popstate`, so React Router keeps the
+ * pre-callback location — including stale `code`/`state` search params that
+ * later `setSearchParams` calls can re-apply. Notify the router without
+ * rewriting the URL or pushing history.
+ * Remove once https://github.com/keycloak/keycloak-js/issues/388 is fixed.
+ */
+function syncRouterAfterReplaceState() {
+  window.dispatchEvent(
+    new PopStateEvent("popstate", { state: window.history.state }),
+  );
+}
 
 export type ActionUpdate = {
   status: "success" | "cancelled" | "error";
@@ -125,10 +140,16 @@ export const KeycloakProvider = <T extends BaseEnvironment>({
         pkceMethod: "S256",
         responseMode: "query",
         scope: environment.scope,
+        dpopConfig: { mode: "auto" },
       });
 
     init()
-      .then(() => setInit(true))
+      .then(() => {
+        // keycloak-js may have rewritten the URL via replaceState (no popstate).
+        // Sync React Router to the final location before children mount.
+        syncRouterAfterReplaceState();
+        setInit(true);
+      })
       .catch((error) => setError(error));
 
     calledOnce.current = true;
@@ -152,7 +173,7 @@ export const KeycloakProvider = <T extends BaseEnvironment>({
   }
 
   if (!init) {
-    return <Spinner />;
+    return <LoadingSpinner />;
   }
 
   return (

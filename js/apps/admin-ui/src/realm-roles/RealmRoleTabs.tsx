@@ -4,7 +4,6 @@ import {
   AlertVariant,
   ButtonVariant,
   DropdownItem,
-  PageSection,
   Tab,
   TabTitleText,
 } from "@patternfly/react-core";
@@ -17,6 +16,7 @@ import {
 } from "react-hook-form";
 import { useTranslation } from "react-i18next";
 import { useMatch, useNavigate } from "react-router-dom";
+import { AdminPageContent } from "../components/page/AdminPage";
 import { useAdminClient } from "../admin-client";
 import { toClient } from "../clients/routes/Client";
 import {
@@ -116,7 +116,11 @@ export default function RealmRoleTabs() {
   );
 
   useFetch(
-    async () => adminClient.clients.findOne({ id: clientId }),
+    // Only look up the client for client roles; looking up with an undefined
+    // id collapses the URI template to the clients list endpoint, which
+    // requires view-clients permission a realm role manager does not need.
+    async () =>
+      clientId ? adminClient.clients.findOne({ id: clientId }) : undefined,
     (client) => {
       if (clientId) setCanManageClientRole(client?.access?.manage as boolean);
     },
@@ -262,9 +266,9 @@ export default function RealmRoleTabs() {
         ]}
         divider={false}
       />
-      <PageSection variant="light" className="pf-v5-u-p-0">
+      <AdminPageContent>
         <FormProvider {...form}>
-          <RoutableTabs isBox mountOnEnter defaultLocation={toTab("details")}>
+          <RoutableTabs mountOnEnter defaultLocation={toTab("details")}>
             <Tab
               title={<TabTitleText>{t("details")}</TabTitleText>}
               {...detailsTab}
@@ -297,18 +301,19 @@ export default function RealmRoleTabs() {
             {!isDefaultRole(roleName) && (
               <Tab
                 data-testid="attributesTab"
-                className="kc-attributes-tab"
                 title={<TabTitleText>{t("attributes")}</TabTitleText>}
                 {...attributesTab}
               >
-                <AttributesForm
-                  form={form}
-                  save={onSubmit}
-                  fineGrainedAccess={canManageClientRole}
-                  reset={() =>
-                    setValue("attributes", attributes, { shouldDirty: false })
-                  }
-                />
+                <AdminPageContent padding={{ default: "padding" }}>
+                  <AttributesForm
+                    form={form}
+                    save={onSubmit}
+                    fineGrainedAccess={canManageClientRole}
+                    reset={() =>
+                      setValue("attributes", attributes, { shouldDirty: false })
+                    }
+                  />
+                </AdminPageContent>
               </Tab>
             )}
             {!isDefaultRole(roleName) && (
@@ -340,7 +345,7 @@ export default function RealmRoleTabs() {
             )}
           </RoutableTabs>
         </FormProvider>
-      </PageSection>
+      </AdminPageContent>
     </>
   );
 }

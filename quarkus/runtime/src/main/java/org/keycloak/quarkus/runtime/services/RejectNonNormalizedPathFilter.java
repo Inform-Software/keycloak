@@ -17,14 +17,15 @@
 
 package org.keycloak.quarkus.runtime.services;
 
+import java.io.IOException;
 import java.util.Objects;
 
 import org.keycloak.representations.idm.OAuth2ErrorRepresentation;
-import org.keycloak.services.util.ObjectMapperResolver;
+import org.keycloak.util.JsonSerialization;
 
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import io.quarkus.micrometer.runtime.binder.vertx.HttpRequestMetric;
 import io.vertx.core.Handler;
+import io.vertx.core.http.impl.HttpServerRequestInternal;
 import io.vertx.ext.web.RoutingContext;
 import org.jboss.logging.Logger;
 
@@ -36,7 +37,6 @@ import org.jboss.logging.Logger;
  */
 public class RejectNonNormalizedPathFilter implements Handler<RoutingContext> {
     private static final Logger LOGGER = Logger.getLogger(RejectNonNormalizedPathFilter.class);
-    private final ObjectMapper MAPPER = ObjectMapperResolver.createStreamSerializer();
 
     @Override
     public void handle(RoutingContext routingContext) {
@@ -46,10 +46,11 @@ public class RejectNonNormalizedPathFilter implements Handler<RoutingContext> {
             routingContext.response().headers().add("Content-Type", "application/json; charset=UTF-8");
             String jsonString;
             try {
-                jsonString = MAPPER.writeValueAsString(error);
-            } catch (JsonProcessingException e) {
+                jsonString = JsonSerialization.writeValueAsString(error);
+            } catch (IOException e) {
                 jsonString = "";
             }
+            setMetricsTemplatePath(routingContext, "/rejected-non-normalized-path");
             routingContext.response().setStatusCode(400).end(jsonString);
         } else if (routingContext.request().path().contains(";")) {
             // RFC 6570 defines matrix parameters that are separated with a semicolon in each path segment.
@@ -61,13 +62,22 @@ public class RejectNonNormalizedPathFilter implements Handler<RoutingContext> {
             routingContext.response().headers().add("Content-Type", "application/json; charset=UTF-8");
             String jsonString;
             try {
-                jsonString = MAPPER.writeValueAsString(error);
-            } catch (JsonProcessingException e) {
+                jsonString = JsonSerialization.writeValueAsString(error);
+            } catch (IOException e) {
                 jsonString = "";
             }
+            setMetricsTemplatePath(routingContext, "/rejected-invalid-path-character");
             routingContext.response().setStatusCode(400).end(jsonString);
         } else {
             routingContext.next();
+        }
+    }
+
+    // Without a template path, the raw request path becomes the metrics URI tag, causing unbounded cardinality.
+    private void setMetricsTemplatePath(RoutingContext routingContext, String templatePath) {
+        Object metric = ((HttpServerRequestInternal) routingContext.request()).metric();
+        if (metric instanceof HttpRequestMetric httpRequestMetric) {
+            httpRequestMetric.setTemplatePath(templatePath);
         }
     }
 

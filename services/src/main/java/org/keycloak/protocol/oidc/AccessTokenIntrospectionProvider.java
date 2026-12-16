@@ -19,7 +19,6 @@ package org.keycloak.protocol.oidc;
 
 import java.util.Arrays;
 
-import jakarta.ws.rs.core.HttpHeaders;
 import jakarta.ws.rs.core.MediaType;
 import jakarta.ws.rs.core.Response;
 
@@ -34,16 +33,15 @@ import org.keycloak.events.EventBuilder;
 import org.keycloak.models.AuthenticatedClientSessionModel;
 import org.keycloak.models.ClientModel;
 import org.keycloak.models.ClientSessionContext;
-import org.keycloak.models.Constants;
 import org.keycloak.models.ImpersonationSessionNote;
 import org.keycloak.models.KeycloakSession;
 import org.keycloak.models.RealmModel;
 import org.keycloak.models.UserModel;
 import org.keycloak.models.UserSessionModel;
-import org.keycloak.protocol.LoginProtocol;
 import org.keycloak.protocol.oidc.verifier.TokenVerifierProvider;
 import org.keycloak.protocol.oidc.verifier.TokenVerifierProviderManager;
 import org.keycloak.representations.AccessToken;
+import org.keycloak.representations.oidc.TokenMetadataRepresentation;
 import org.keycloak.services.Urls;
 import org.keycloak.services.util.DefaultClientSessionContext;
 import org.keycloak.services.util.UserSessionUtil;
@@ -88,8 +86,6 @@ public class AccessTokenIntrospectionProvider<T extends AccessToken> implements 
         this.eventBuilder = eventBuilder;
 
         try {
-            ClientModel authenticatedClient = session.getContext().getClient();
-
             ObjectNode tokenMetadata;
             if (introspectionChecks(tokenStr)) {
                 tokenMetadata = JsonSerialization.createObjectNode(transformedToken);
@@ -124,20 +120,13 @@ public class AccessTokenIntrospectionProvider<T extends AccessToken> implements 
                 }
 
                 tokenMetadata.put(OAuth2Constants.TOKEN_TYPE, transformedToken.getType());
-                tokenMetadata.put("active", true);
-
-                // if consumer requests application/jwt return a JWT representation of the introspection contents in an jwt field
-                boolean isJwtRequest = org.keycloak.utils.MediaType.APPLICATION_JWT.equals(session.getContext().getRequestHeaders().getHeaderString(HttpHeaders.ACCEPT));
-                if (isJwtRequest && Boolean.parseBoolean(authenticatedClient.getAttribute(Constants.SUPPORT_JWT_CLAIM_IN_INTROSPECTION_RESPONSE_ENABLED))) {
-                    // consumers can use this to convert an opaque token into an JWT based token
-                    tokenMetadata.put("jwt", session.tokens().encode(transformedToken));
-                }
+                tokenMetadata.put(TokenMetadataRepresentation.ACTIVE, true);
 
                 eventBuilder.success();
             } else {
                 tokenMetadata = JsonSerialization.createObjectNode();
                 logger.debug("Keycloak token introspection return false");
-                tokenMetadata.put("active", false);
+                tokenMetadata.put(TokenMetadataRepresentation.ACTIVE, false);
             }
 
             return Response.ok(JsonSerialization.writeValueAsBytes(tokenMetadata)).type(MediaType.APPLICATION_JSON_TYPE).build();
@@ -210,7 +199,7 @@ public class AccessTokenIntrospectionProvider<T extends AccessToken> implements 
         eventBuilder.session(this.token.getSessionId());
         UserSessionUtil.UserSessionValidationResult result = verifyUserSession();
         if (result.getError() != null) {
-            logger.debugf( "Introspection access token for " + token.getIssuedFor() + " client: " + result.getError());
+            logger.debugf("Introspection access token for %s client: %s", token.getIssuedFor(), result.getError());
             eventBuilder.detail(Details.REASON,  "Introspection access token for " + token.getIssuedFor() + " client: " + result.getError());
             eventBuilder.error(result.getError());
             return false;
@@ -221,7 +210,7 @@ public class AccessTokenIntrospectionProvider<T extends AccessToken> implements 
         this.user = userSession.getUser();
         eventBuilder.user(user);
         if (!TokenManager.isUserValid(session, realm, token, userSession.getUser())) {
-            logger.debugf("Could not find valid user from user session " + userSession.getId());
+            logger.debugf("Could not find valid user from user session %s", userSession.getId());
             eventBuilder.detail(Details.REASON, "Could not find valid user from user session " + userSession.getId());
             eventBuilder.error(user == null ? Errors.USER_NOT_FOUND : Errors.USER_DISABLED);
             return false;
@@ -254,7 +243,7 @@ public class AccessTokenIntrospectionProvider<T extends AccessToken> implements 
             TokenVerifier<T> verifier = TokenVerifier.create(tokenStr, getTokenClass())
                     .realmUrl(Urls.realmIssuer(session.getContext().getUri().getBaseUri(), realm.getName()));
 
-            SignatureVerifierContext verifierContext = CryptoUtils.getSignatureProvider(session, verifier.getHeader().getAlgorithm().name()).verifier(verifier.getHeader().getKeyId());
+            SignatureVerifierContext verifierContext = CryptoUtils.getSignatureProvider(session, verifier.getHeader().getRawAlgorithm()).verifier(verifier.getHeader().getKeyId());
             verifier.verifierContext(verifierContext);
 
             this.token = verifier.verify().getToken();
@@ -317,7 +306,6 @@ public class AccessTokenIntrospectionProvider<T extends AccessToken> implements 
         }
     }
 
-    // Note: This might be possibly removed once option for skip-audience-check for introspection is removed from client and server options
     protected void addAdditionalVerifications(TokenVerifier<T> verifier) {
         TokenVerifierProvider.TokenVerifierProviderContext ctx = new TokenVerifierProvider.TokenVerifierProviderContext((TokenVerifier<AccessToken>) verifier, session, realm, session.getContext().getUri());
         new TokenVerifierProviderManager().additionalAccessTokenVerifications(ctx);
@@ -329,25 +317,6 @@ public class AccessTokenIntrospectionProvider<T extends AccessToken> implements 
         // Check if the authenticated client is in the token's audience (original or transformed)
         String[] audiences = token.getAudience() != null ? token.getAudience() : transformedToken.getAudience();
         if (audiences != null && Arrays.asList(audiences).contains(authenticatedClient.getClientId())) {
-            return true;
-        }
-
-        // Get server-wide configuration from OIDCLoginProtocol
-        OIDCLoginProtocol loginProtocol = (OIDCLoginProtocol) session.getProvider(LoginProtocol.class, OIDCLoginProtocol.LOGIN_PROTOCOL);
-        OIDCProviderConfig config = loginProtocol.getConfig();
-
-        // Check if server-wide backwards compatibility option is enabled
-        if (config.isAllowTokenIntrospectionWithoutAudienceCheck()) {
-            logger.warnf("Client '%s' introspecting token for '%s' without audience check (server-wide setting)",
-                    authenticatedClient.getClientId(), token.getIssuedFor());
-            return true;
-        }
-
-        // Check client option on the authenticated client
-        OIDCAdvancedConfigWrapper clientConfig = OIDCAdvancedConfigWrapper.fromClientModel(authenticatedClient);
-        if (clientConfig.isAllowTokenIntrospectionWithoutAudienceCheck()) {
-            logger.warnf("Client '%s' introspecting token for '%s' without audience check (per-client setting on '%s')",
-                    authenticatedClient.getClientId(), token.getIssuedFor(), authenticatedClient.getClientId());
             return true;
         }
 

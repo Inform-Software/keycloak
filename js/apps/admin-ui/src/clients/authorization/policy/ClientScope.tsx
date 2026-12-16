@@ -1,18 +1,13 @@
 import type ClientScopeRepresentation from "@keycloak/keycloak-admin-client/lib/defs/clientScopeRepresentation";
 import { HelpItem, useFetch } from "@keycloak/keycloak-ui-shared";
-import {
-  Button,
-  Checkbox,
-  FormGroup,
-  Label,
-  Tooltip,
-} from "@patternfly/react-core";
-import { MinusCircleIcon, WarningTriangleIcon } from "@patternfly/react-icons";
+import { Button, Checkbox, FormGroup } from "@patternfly/react-core";
+import { MinusCircleIcon } from "@patternfly/react-icons";
 import { Table, Tbody, Td, Th, Thead, Tr } from "@patternfly/react-table";
 import { useState } from "react";
 import { Controller, useFormContext } from "react-hook-form";
 import { useTranslation } from "react-i18next";
 import { useAdminClient } from "../../../admin-client";
+import { MissingPolicyReference } from "../../../components/MissingPolicyReference";
 import useLocaleSort, { mapByKey } from "../../../utils/useLocaleSort";
 import { AddScopeDialog } from "../../scopes/AddScopeDialog";
 
@@ -54,7 +49,7 @@ export const ClientScope = () => {
   return (
     <FormGroup
       label={t("clientScopes")}
-      labelIcon={
+      labelHelp={
         <HelpItem
           helpText={t("clientsClientScopesHelp")}
           fieldLabelId="clientScopes"
@@ -117,20 +112,15 @@ export const ClientScope = () => {
           <Tbody>
             {selectedScopes.map((scope, index) => (
               <Tr key={scope.id}>
-                <Td>
+                <Td dataLabel={t("clientScopeTitle")}>
                   {scope.name ?? (
-                    <Tooltip content={scope.id}>
-                      <Label
-                        color="orange"
-                        icon={<WarningTriangleIcon />}
-                        tabIndex={0}
-                      >
-                        {t("missingClientScope")}
-                      </Label>
-                    </Tooltip>
+                    <MissingPolicyReference
+                      id={scope.id}
+                      label={t("missingClientScope")}
+                    />
                   )}
                 </Td>
-                <Td>
+                <Td dataLabel={t("required")}>
                   <Controller
                     name={`clientScopes.${index}.required`}
                     defaultValue={false}
@@ -146,7 +136,7 @@ export const ClientScope = () => {
                     )}
                   />
                 </Td>
-                <Td>
+                <Td isActionCell>
                   <Button
                     variant="link"
                     className="keycloak__client-authorization__policy-row-remove"

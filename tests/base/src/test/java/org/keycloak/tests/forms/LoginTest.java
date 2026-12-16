@@ -70,6 +70,7 @@ import org.keycloak.testframework.ui.page.ErrorPage;
 import org.keycloak.testframework.ui.page.LoginConfigTotpPage;
 import org.keycloak.testframework.ui.page.LoginPage;
 import org.keycloak.testframework.ui.page.LoginPasswordUpdatePage;
+import org.keycloak.testframework.ui.page.OAuthGrantPage;
 import org.keycloak.testframework.ui.webdriver.ManagedWebDriver;
 import org.keycloak.testframework.util.ApiUtil;
 import org.keycloak.tests.oauth.ParameterizedScopeBuilder;
@@ -142,6 +143,9 @@ public class LoginTest {
 
     @InjectPage
     protected LoginConfigTotpPage configTotpPage;
+
+    @InjectPage
+    OAuthGrantPage grantPage;
 
     @InjectTimeOffSet(enableForCaches = true)
     TimeOffSet timeOffSet;
@@ -1120,6 +1124,46 @@ public class LoginTest {
     }
 
     @Test
+    public void testLegacyCookieWithRouteSuffixIsAccepted() {
+        oauth.openLoginForm();
+        Cookie original = driver.driver().manage().getCookieNamed(CookieType.AUTH_SESSION_ID.getName());
+        assertNotNull(original);
+
+        // Simulate a legacy cookie by appending a route suffix (e.g. ".node1")
+        String legacyCookieValue = original.getValue() + ".node1";
+        driver.driver().manage().deleteCookieNamed(CookieType.AUTH_SESSION_ID.getName());
+        driver.driver().manage().addCookie(new Cookie(original.getName(), legacyCookieValue,
+                original.getDomain(), original.getPath(), original.getExpiry(), original.isSecure(), original.isHttpOnly()));
+
+        // Continue authentication — the server must strip the route suffix and find the session
+        loginPage.fillLogin("keycloak-user@localhost", getPassword("keycloak-user@localhost"));
+        loginPage.submit();
+        updatePasswordPage.assertCurrent();
+    }
+
+    @Test
+    public void testTamperedCookieWithRouteSuffixIsRejected() {
+        oauth.openLoginForm();
+        Cookie original = driver.driver().manage().getCookieNamed(CookieType.AUTH_SESSION_ID.getName());
+        assertNotNull(original);
+
+        // Corrupt the signature: decode, flip one character, re-encode, then append a route suffix
+        String signedValue = new String(Base64Url.decode(original.getValue()), StandardCharsets.UTF_8);
+        int signatureStart = signedValue.lastIndexOf('.') + 1;
+        char replacement = signedValue.charAt(signatureStart) == 'A' ? 'B' : 'A';
+        String tamperedValue = Base64Url.encode((signedValue.substring(0, signatureStart)
+                + replacement + signedValue.substring(signatureStart + 1)).getBytes(StandardCharsets.UTF_8)) + ".node1";
+
+        driver.cookies().deleteAll();
+        driver.driver().manage().addCookie(new Cookie(original.getName(), tamperedValue,
+                original.getDomain(), original.getPath(), original.getExpiry(), original.isSecure(), original.isHttpOnly()));
+
+        loginPage.fillLogin("test-user@localhost", getPassword("test-user@localhost"));
+        loginPage.submit();
+        errorPage.assertCurrent();
+    }
+
+    @Test
     public void testUserDisabledDuringRequiredAction() {
         oauth.openLoginForm();
         loginPage.fillLogin("keycloak-user@localhost", getPassword("keycloak-user@localhost"));
@@ -1133,6 +1177,45 @@ public class LoginTest {
 
         errorPage.assertCurrent();
         assertThat(errorPage.getError(), containsString("Account is disabled"));
+
+        // ensure password change didnt go through
+        managedRealm.updateUserWithCleanup("keycloak-user@localhost", user -> user.enabled(true));
+        oauth.openLoginForm();
+        loginPage.fillLogin("keycloak-user@localhost", getPassword("keycloak-user@localhost"));
+        loginPage.submit();
+        updatePasswordPage.assertCurrent();
+    }
+
+    @Test
+    public void testUserDisabledDuringGrantConsent() {
+        managedRealm.updateClientWithCleanup(oauth.getClientId(), c -> c.consentRequired(true));
+
+        oauth.openLoginForm();
+        oauth.fillLoginForm("login-test", getPassword("login-test"));
+        grantPage.assertCurrent();
+
+        managedRealm.updateUserWithCleanup("login-test", user -> user.enabled(false));
+
+        grantPage.accept();
+
+        errorPage.assertCurrent();
+        assertTrue(errorPage.getError().toLowerCase().contains("account is disabled"));
+    }
+
+    @Test
+    public void testClientDisabledDuringGrantConsent() {
+        managedRealm.updateClientWithCleanup(oauth.getClientId(), c -> c.consentRequired(true));
+
+        oauth.openLoginForm();
+        oauth.fillLoginForm("login-test", getPassword("login-test"));
+        grantPage.assertCurrent();
+
+        managedRealm.updateClientWithCleanup(oauth.getClientId(), client -> client.enabled(false));
+
+        grantPage.accept();
+
+        errorPage.assertCurrent();
+        assertTrue(errorPage.getError().toLowerCase().contains("requester not enabled"));
     }
 
     @Test

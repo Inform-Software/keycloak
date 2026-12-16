@@ -1,3 +1,5 @@
+@AGENTS.md
+
 # CLAUDE.md
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
@@ -6,14 +8,15 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 INFORM's fork of Keycloak. `origin` is `Inform-Software/keycloak`, `upstream` is `keycloak/keycloak`.
 
-`main` is kept as a near-pure mirror of upstream. Only two files are fork-owned:
-`.github/workflows/publish-backport-image.yml` and this one — everything else on `main` should
-match `upstream/main`. Preserve that. Fork changes belong on backport branches and tags, not on
+`main` is kept as a near-pure mirror of upstream. Only two files differ from `upstream/main`:
+`.github/workflows/publish-backport-image.yml`, which is fork-owned, and this one, which upstream
+also has as a bare `@AGENTS.md` import — on a sync conflict here, keep that import and the fork
+content below it. Preserve that. Fork changes belong on backport branches and tags, not on
 `main`: every edit to an upstream-owned file becomes a merge conflict on the next upstream sync,
 so only touch one when the change is genuinely fork-specific and worth paying that cost forever.
 
-Everything under `.github/copilot-instructions.md` applies here too (toolchain, focused-build
-patterns, testing strategy); this file covers what that one doesn't.
+`AGENTS.md` (imported above) holds upstream's own contribution rules; this file covers what that
+one doesn't.
 
 ## Backporting and publishing an image
 

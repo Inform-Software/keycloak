@@ -39,7 +39,6 @@ import org.keycloak.models.AdminRoles;
 import org.keycloak.models.Constants;
 import org.keycloak.models.ProtocolMapperModel;
 import org.keycloak.models.utils.ModelToRepresentation;
-import org.keycloak.protocol.oidc.OIDCConfigAttributes;
 import org.keycloak.protocol.oidc.OIDCLoginProtocol;
 import org.keycloak.protocol.oidc.OIDCLoginProtocolFactory;
 import org.keycloak.protocol.oidc.encode.AccessTokenContext;
@@ -61,6 +60,7 @@ import org.keycloak.representations.idm.ComponentExportRepresentation;
 import org.keycloak.representations.idm.ProtocolMapperRepresentation;
 import org.keycloak.representations.idm.RealmRepresentation;
 import org.keycloak.representations.idm.RoleRepresentation;
+import org.keycloak.representations.oidc.TokenMetadataRepresentation;
 import org.keycloak.representations.userprofile.config.UPConfig;
 import org.keycloak.representations.userprofile.config.UPConfig.UnmanagedAttributePolicy;
 import org.keycloak.services.clientpolicy.condition.AnyClientConditionFactory;
@@ -91,7 +91,6 @@ import org.keycloak.testsuite.util.oauth.AccessTokenResponse;
 import org.keycloak.testsuite.util.oauth.AuthorizationEndpointResponse;
 import org.keycloak.testsuite.util.oauth.PkceGenerator;
 import org.keycloak.testsuite.util.oauth.UserInfoResponse;
-import org.keycloak.testsuite.util.runonserver.RunHelpers;
 import org.keycloak.userprofile.UserProfileProvider;
 import org.keycloak.userprofile.config.UPConfigUtils;
 import org.keycloak.util.JsonSerialization;
@@ -222,30 +221,6 @@ public class LightWeightAccessTokenTest {
             String tokenResponse = oauth.doIntrospectionAccessTokenRequest(accessToken).getRaw();
             logger.debug("tokenResponse:" + tokenResponse);
             assertTokenIntrospectionResponse(JsonSerialization.readValue(tokenResponse, AccessToken.class), true, true, false);
-        } finally {
-            deleteProtocolMappers(protocolMappers);
-        }
-    }
-
-    @Test
-    public void accessTokenTrueIntrospectionReturnedAsJwt() throws IOException {
-        ProtocolMappersResource protocolMappers = setProtocolMappers(true, true, true);
-        try {
-            oauth.scope("address");
-            oauth.client(TEST_CLIENT, TEST_CLIENT_SECRET);
-            AccessTokenResponse response = browserLogin(TEST_USER_NAME, TEST_USER_PASSWORD).tokenResponse;
-            String accessToken = response.getAccessToken();
-            logger.debug("accessToken:" + accessToken);
-            assertAccessToken(oauth.verifyToken(accessToken), true, true, false);
-
-            oauth.client(RESOURCE_SERVER_CLIENT_ID, RESOURCE_SERVER_CLIENT_PASSWORD);
-
-            String tokenResponse = oauth.introspectionRequest(accessToken).tokenTypeHint("access_token").jwtResponse().send().getRaw();
-            logger.debug("tokenResponse:" + tokenResponse);
-            AccessToken introspectionResult = JsonSerialization.readValue(tokenResponse, AccessToken.class);
-            assertTokenIntrospectionResponse(introspectionResult, true, true, false);
-
-            Assertions.assertNotNull(introspectionResult.getOtherClaims().get("jwt"));
         } finally {
             deleteProtocolMappers(protocolMappers);
         }
@@ -665,98 +640,6 @@ public class LightWeightAccessTokenTest {
     }
 
     @Test
-    public void testUserInfoWithLightweightTokenAllowedPerClient() {
-        alwaysUseLightWeightAccessToken(true);
-        ProtocolMappersResource protocolMappers = setProtocolMappers(false, true, true);
-        try {
-            // Enable per-client option
-            setClientAttribute(OIDCConfigAttributes.ALLOW_USERINFO_WITH_LIGHTWEIGHT_ACCESS_TOKEN, "true");
-
-            oauth.scope("openid address");
-            oauth.client(TEST_CLIENT, TEST_CLIENT_SECRET);
-            AccessTokenResponse response = browserLogin(TEST_USER_NAME, TEST_USER_PASSWORD).tokenResponse;
-            String accessToken = response.getAccessToken();
-            logger.debug("accessToken:" + accessToken);
-
-            // UserInfo request should succeed with per-client option enabled
-            UserInfoResponse userInfoResponse = oauth.userInfoRequest(accessToken).send();
-            assertEquals(200, userInfoResponse.getStatusCode());
-            assertEquals("test-user@localhost", userInfoResponse.getUserInfo().getPreferredUsername());
-
-        } finally {
-            // Disable per-client option
-            setClientAttribute(OIDCConfigAttributes.ALLOW_USERINFO_WITH_LIGHTWEIGHT_ACCESS_TOKEN, "false");
-            deleteProtocolMappers(protocolMappers);
-            alwaysUseLightWeightAccessToken(false);
-        }
-    }
-
-    @Test
-    public void testUserInfoWithLightweightTokenAllowedServerWide() throws Exception {
-        alwaysUseLightWeightAccessToken(true);
-        ProtocolMappersResource protocolMappers = setProtocolMappers(false, true, true);
-        try {
-            // Enable server-wide option
-            allowUserinfoWithLightweightAccessToken(true);
-
-            oauth.scope("openid address");
-            oauth.client(TEST_CLIENT, TEST_CLIENT_SECRET);
-            AccessTokenResponse response = browserLogin(TEST_USER_NAME, TEST_USER_PASSWORD).tokenResponse;
-            String accessToken = response.getAccessToken();
-            logger.debug("accessToken:" + accessToken);
-
-            // UserInfo request should succeed with server-wide option enabled
-            UserInfoResponse userInfoResponse = oauth.userInfoRequest(accessToken).send();
-            assertEquals(200, userInfoResponse.getStatusCode());
-            assertEquals("test-user@localhost", userInfoResponse.getUserInfo().getPreferredUsername());
-
-        } finally {
-            // Disable server-wide option
-            allowUserinfoWithLightweightAccessToken(false);
-            deleteProtocolMappers(protocolMappers);
-            alwaysUseLightWeightAccessToken(false);
-        }
-    }
-
-    @Test
-    public void testUserInfoWithLightweightTokenServerWideOverridesClient() throws Exception {
-        alwaysUseLightWeightAccessToken(true);
-        ProtocolMappersResource protocolMappers = setProtocolMappers(false, true, true);
-        try {
-            // Enable server-wide option
-            allowUserinfoWithLightweightAccessToken(true);
-
-            // Explicitly disable per-client option
-            setClientAttribute(OIDCConfigAttributes.ALLOW_USERINFO_WITH_LIGHTWEIGHT_ACCESS_TOKEN, "false");
-
-            oauth.scope("openid address");
-            oauth.client(TEST_CLIENT, TEST_CLIENT_SECRET);
-            AccessTokenResponse response = browserLogin(TEST_USER_NAME, TEST_USER_PASSWORD).tokenResponse;
-            String accessToken = response.getAccessToken();
-            logger.debug("accessToken:" + accessToken);
-
-            // Should succeed - server-wide overrides per-client false
-            UserInfoResponse userInfoResponse = oauth.userInfoRequest(accessToken).send();
-            assertEquals(200, userInfoResponse.getStatusCode());
-            assertEquals("test-user@localhost", userInfoResponse.getUserInfo().getPreferredUsername());
-
-            // Remove per-client option (not set)
-            setClientAttribute(OIDCConfigAttributes.ALLOW_USERINFO_WITH_LIGHTWEIGHT_ACCESS_TOKEN, null);
-
-            // Reuse same token - server-wide should still allow
-            userInfoResponse = oauth.userInfoRequest(accessToken).send();
-            assertEquals(200, userInfoResponse.getStatusCode());
-            assertEquals("test-user@localhost", userInfoResponse.getUserInfo().getPreferredUsername());
-
-        } finally {
-            allowUserinfoWithLightweightAccessToken(false);
-            setClientAttribute(OIDCConfigAttributes.ALLOW_USERINFO_WITH_LIGHTWEIGHT_ACCESS_TOKEN, "false");
-            deleteProtocolMappers(protocolMappers);
-            alwaysUseLightWeightAccessToken(false);
-        }
-    }
-
-    @Test
     public void testPolicyLightWeightTokenExchangeTest() throws Exception {
         setUseLightweightAccessTokenExecutor();
 
@@ -889,7 +772,7 @@ public class LightWeightAccessTokenTest {
 
     private void assertIntrospectClaims(AccessToken token) {
         Assertions.assertNotNull(token.getOtherClaims().get("client_id"));
-        Assertions.assertNotNull(token.getOtherClaims().get("active"));
+        Assertions.assertNotNull(token.getOtherClaims().get(TokenMetadataRepresentation.ACTIVE));
         Assertions.assertNotNull(token.getOtherClaims().get("token_type"));
     }
 
@@ -1131,11 +1014,6 @@ public class LightWeightAccessTokenTest {
         setClientAttribute(Constants.USE_LIGHTWEIGHT_ACCESS_TOKEN_ENABLED, String.valueOf(enable));
     }
 
-    private void allowUserinfoWithLightweightAccessToken(boolean allow) {
-        runOnServer.run(RunHelpers.setSystemPropertyOnServer("oidc.allow-userinfo-with-lightweight-access-token", String.valueOf(allow)));
-        runOnServer.run(RunHelpers.reinitializeProviderFactoryWithSystemPropertiesScope(org.keycloak.protocol.LoginProtocol.class.getName(), OIDCLoginProtocol.LOGIN_PROTOCOL, "oidc."));
-    }
-
     private void setClientAttribute(String key, String value) {
         managedRealm.updateClientWithCleanup(TEST_CLIENT, client -> client.attribute(key, value));
     }
@@ -1158,8 +1036,7 @@ public class LightWeightAccessTokenTest {
                     .secret(RESOURCE_SERVER_CLIENT_PASSWORD)
                     .redirectUris("*")
                     .directAccessGrantsEnabled(true)
-                    .serviceAccountsEnabled(true)
-                    .attribute(Constants.SUPPORT_JWT_CLAIM_IN_INTROSPECTION_RESPONSE_ENABLED, "true"));
+                    .serviceAccountsEnabled(true));
 
             realm.clientRoles(RESOURCE_SERVER_CLIENT_ID, RESOURCE_SERVER_ROLE);
 

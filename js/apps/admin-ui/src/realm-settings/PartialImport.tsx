@@ -5,12 +5,14 @@ import type {
   PartialImportResult,
 } from "@keycloak/keycloak-admin-client/lib/defs/realmRepresentation";
 import type RoleRepresentation from "@keycloak/keycloak-admin-client/lib/defs/roleRepresentation";
+import { omit } from "lodash-es";
 import { KeycloakSelect } from "@keycloak/keycloak-ui-shared";
 import {
   Alert,
   Button,
   ButtonVariant,
   Checkbox,
+  Content,
   DataList,
   DataListCell,
   DataListItem,
@@ -19,12 +21,13 @@ import {
   Divider,
   Label,
   Modal,
+  ModalBody,
+  ModalFooter,
+  ModalHeader,
   ModalVariant,
   SelectOption,
   Stack,
   StackItem,
-  Text,
-  TextContent,
 } from "@patternfly/react-core";
 import { FormEvent, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -33,6 +36,7 @@ import { useAlerts } from "@keycloak/keycloak-ui-shared";
 import { JsonFileUpload } from "../components/json-file-upload/JsonFileUpload";
 import { KeycloakDataTable } from "@keycloak/keycloak-ui-shared";
 import { useRealm } from "../context/realm-context/RealmContext";
+import useIsFeatureEnabled, { Feature } from "../utils/useIsFeatureEnabled";
 
 export type PartialImportProps = {
   open: boolean;
@@ -43,7 +47,12 @@ export type PartialImportProps = {
 // or a single realm object.
 type ImportedMultiRealm = RealmRepresentation | RealmRepresentation[];
 
-type NonRoleResource = "users" | "clients" | "groups" | "identityProviders";
+type NonRoleResource =
+  | "users"
+  | "clients"
+  | "groups"
+  | "identityProviders"
+  | "organizations";
 type RoleResource = "realmRoles" | "clientRoles";
 type Resource = NonRoleResource | RoleResource;
 
@@ -56,6 +65,7 @@ const INITIAL_RESOURCES: Readonly<ResourceChecked> = {
   clients: false,
   groups: false,
   identityProviders: false,
+  organizations: false,
   realmRoles: false,
   clientRoles: false,
 };
@@ -64,7 +74,11 @@ export const PartialImportDialog = (props: PartialImportProps) => {
   const { adminClient } = useAdminClient();
 
   const { t } = useTranslation();
-  const { realm } = useRealm();
+  const { realm, realmRepresentation } = useRealm();
+  const isFeatureEnabled = useIsFeatureEnabled();
+  const organizationsEnabled =
+    isFeatureEnabled(Feature.Organizations) &&
+    realmRepresentation.organizationsEnabled;
 
   const [importedFile, setImportedFile] = useState<ImportedMultiRealm>();
   const isFileSelected = !!importedFile;
@@ -165,6 +179,7 @@ export const PartialImportDialog = (props: PartialImportProps) => {
       targetHasResource("groups") ||
       targetHasResource("clients") ||
       targetHasResource("identityProviders") ||
+      targetHasOrganizations() ||
       targetHasRealmRoles() ||
       targetHasClientRoles()
     );
@@ -174,6 +189,9 @@ export const PartialImportDialog = (props: PartialImportProps) => {
     const value = targetRealm[resource];
     return value !== undefined && value.length > 0;
   };
+
+  const targetHasOrganizations = () =>
+    organizationsEnabled && targetHasResource("organizations");
 
   const targetHasRealmRoles = () => {
     const value = targetRealm.roles?.realm;
@@ -246,12 +264,18 @@ export const PartialImportDialog = (props: PartialImportProps) => {
     if (resourcesToImport["groups"]) jsonToImport.groups = targetRealm.groups;
     if (resourcesToImport["identityProviders"])
       jsonToImport.identityProviders = targetRealm.identityProviders;
+    if (resourcesToImport["organizations"])
+      jsonToImport.organizations = targetRealm.organizations;
     if (resourcesToImport["clients"])
       jsonToImport.clients = targetRealm.clients;
     if (resourcesToImport["realmRoles"] || resourcesToImport["clientRoles"]) {
       jsonToImport.roles = targetRealm.roles;
-      if (!resourcesToImport["realmRoles"]) delete jsonToImport.roles?.realm;
-      if (!resourcesToImport["clientRoles"]) delete jsonToImport.roles?.client;
+      if (!resourcesToImport["realmRoles"] && jsonToImport.roles) {
+        jsonToImport.roles = omit(jsonToImport.roles, "realm");
+      }
+      if (!resourcesToImport["clientRoles"] && jsonToImport.roles) {
+        jsonToImport.roles = omit(jsonToImport.roles, "client");
+      }
     }
     return jsonToImport;
   };
@@ -278,10 +302,92 @@ export const PartialImportDialog = (props: PartialImportProps) => {
     return (
       <Modal
         variant={ModalVariant.medium}
-        title={t("partialImport")}
         isOpen={props.open}
         onClose={props.toggleDialog}
-        actions={[
+        aria-label={t("partialImport")}
+      >
+        <ModalHeader title={t("partialImport")} />
+        <ModalBody>
+          <Stack hasGutter>
+            <StackItem>
+              <Content>
+                <Content component="p">{t("partialImportHeaderText")}</Content>
+              </Content>
+            </StackItem>
+            <StackItem>
+              <JsonFileUpload
+                id="partial-import-file"
+                allowEditingUploadedText
+                onChange={handleFileChange}
+              />
+            </StackItem>
+
+            {isFileSelected && targetHasResources() && (
+              <>
+                <StackItem>
+                  <Divider />
+                </StackItem>
+                {Array.isArray(importedFile) && importedFile.length > 1 && (
+                  <StackItem>
+                    <Content component="p">{t("selectRealm")}:</Content>
+                    <KeycloakSelect
+                      toggleId="realm-selector"
+                      isOpen={isRealmSelectOpen}
+                      typeAheadAriaLabel={t("realmSelector")}
+                      aria-label={t("realmSelector")}
+                      onToggle={() => setIsRealmSelectOpen(!isRealmSelectOpen)}
+                      selections={targetRealm.id}
+                      onSelect={(value) => handleRealmSelect(value)}
+                      placeholderText={targetRealm.realm || targetRealm.id}
+                    >
+                      {realmSelectOptions(importedFile)}
+                    </KeycloakSelect>
+                  </StackItem>
+                )}
+                <StackItem>
+                  <Content component="p">{t("chooseResources")}:</Content>
+                  <DataList aria-label={t("resourcesToImport")} isCompact>
+                    {targetHasResource("users") &&
+                      resourceDataListItem("users", t("users"))}
+                    {targetHasResource("groups") &&
+                      resourceDataListItem("groups", t("groups"))}
+                    {targetHasResource("clients") &&
+                      resourceDataListItem("clients", t("clients"))}
+                    {targetHasResource("identityProviders") &&
+                      resourceDataListItem(
+                        "identityProviders",
+                        t("identityProviders"),
+                      )}
+                    {targetHasOrganizations() &&
+                      resourceDataListItem("organizations", t("organizations"))}
+                    {targetHasRealmRoles() &&
+                      resourceDataListItem("realmRoles", t("realmRoles"))}
+                    {targetHasClientRoles() &&
+                      resourceDataListItem("clientRoles", t("clientRoles"))}
+                  </DataList>
+                </StackItem>
+                <StackItem>
+                  <Content component="p">
+                    {t("selectIfResourceExists")}:
+                  </Content>
+                  <KeycloakSelect
+                    isOpen={isCollisionSelectOpen}
+                    direction="up"
+                    onToggle={() => {
+                      setIsCollisionSelectOpen(!isCollisionSelectOpen);
+                    }}
+                    selections={collisionOption}
+                    onSelect={handleCollisionSelect}
+                    placeholderText={t(collisionOption)}
+                  >
+                    {collisionOptions()}
+                  </KeycloakSelect>
+                </StackItem>
+              </>
+            )}
+          </Stack>
+        </ModalBody>
+        <ModalFooter>
           <Button
             id="modal-import"
             data-testid="confirm"
@@ -292,7 +398,7 @@ export const PartialImportDialog = (props: PartialImportProps) => {
             }}
           >
             {t("import")}
-          </Button>,
+          </Button>
           <Button
             id="modal-cancel"
             data-testid="cancel"
@@ -303,83 +409,8 @@ export const PartialImportDialog = (props: PartialImportProps) => {
             }}
           >
             {t("cancel")}
-          </Button>,
-        ]}
-      >
-        <Stack hasGutter>
-          <StackItem>
-            <TextContent>
-              <Text>{t("partialImportHeaderText")}</Text>
-            </TextContent>
-          </StackItem>
-          <StackItem>
-            <JsonFileUpload
-              id="partial-import-file"
-              allowEditingUploadedText
-              onChange={handleFileChange}
-            />
-          </StackItem>
-
-          {isFileSelected && targetHasResources() && (
-            <>
-              <StackItem>
-                <Divider />
-              </StackItem>
-              {Array.isArray(importedFile) && importedFile.length > 1 && (
-                <StackItem>
-                  <Text>{t("selectRealm")}:</Text>
-                  <KeycloakSelect
-                    toggleId="realm-selector"
-                    isOpen={isRealmSelectOpen}
-                    typeAheadAriaLabel={t("realmSelector")}
-                    aria-label={t("realmSelector")}
-                    onToggle={() => setIsRealmSelectOpen(!isRealmSelectOpen)}
-                    selections={targetRealm.id}
-                    onSelect={(value) => handleRealmSelect(value)}
-                    placeholderText={targetRealm.realm || targetRealm.id}
-                  >
-                    {realmSelectOptions(importedFile)}
-                  </KeycloakSelect>
-                </StackItem>
-              )}
-              <StackItem>
-                <Text>{t("chooseResources")}:</Text>
-                <DataList aria-label={t("resourcesToImport")} isCompact>
-                  {targetHasResource("users") &&
-                    resourceDataListItem("users", t("users"))}
-                  {targetHasResource("groups") &&
-                    resourceDataListItem("groups", t("groups"))}
-                  {targetHasResource("clients") &&
-                    resourceDataListItem("clients", t("clients"))}
-                  {targetHasResource("identityProviders") &&
-                    resourceDataListItem(
-                      "identityProviders",
-                      t("identityProviders"),
-                    )}
-                  {targetHasRealmRoles() &&
-                    resourceDataListItem("realmRoles", t("realmRoles"))}
-                  {targetHasClientRoles() &&
-                    resourceDataListItem("clientRoles", t("clientRoles"))}
-                </DataList>
-              </StackItem>
-              <StackItem>
-                <Text>{t("selectIfResourceExists")}:</Text>
-                <KeycloakSelect
-                  isOpen={isCollisionSelectOpen}
-                  direction="up"
-                  onToggle={() => {
-                    setIsCollisionSelectOpen(!isCollisionSelectOpen);
-                  }}
-                  selections={collisionOption}
-                  onSelect={handleCollisionSelect}
-                  placeholderText={t(collisionOption)}
-                >
-                  {collisionOptions()}
-                </KeycloakSelect>
-              </StackItem>
-            </>
-          )}
-        </Stack>
+          </Button>
+        </ModalFooter>
       </Modal>
     );
   };
@@ -436,6 +467,7 @@ export const PartialImportDialog = (props: PartialImportProps) => {
       ["USER", t("users")],
       ["CLIENT_ROLE", t("clientRoles")],
       ["IDP", t("identityProviders")],
+      ["ORGANIZATION", t("organizations")],
       ["GROUP", t("groups")],
     ]);
 
@@ -446,10 +478,45 @@ export const PartialImportDialog = (props: PartialImportProps) => {
     return (
       <Modal
         variant={ModalVariant.medium}
-        title={t("partialImport")}
         isOpen={props.open}
         onClose={props.toggleDialog}
-        actions={[
+        aria-label={t("partialImport")}
+      >
+        <ModalHeader title={t("partialImport")} />
+        <ModalBody>
+          <Alert
+            variant="success"
+            component="p"
+            isInline
+            title={importCompleteMessage()}
+          />
+          <KeycloakDataTable
+            loader={loader}
+            isPaginated
+            ariaLabelKey="partialImport"
+            columns={[
+              {
+                name: "action",
+                displayKey: "action",
+                cellRenderer: ActionLabel,
+              },
+              {
+                name: "resourceType",
+                displayKey: "type",
+                cellRenderer: TypeRenderer,
+              },
+              {
+                name: "resourceName",
+                displayKey: "name",
+              },
+              {
+                name: "id",
+                displayKey: "id",
+              },
+            ]}
+          />
+        </ModalBody>
+        <ModalFooter>
           <Button
             id="modal-close"
             data-testid="close-button"
@@ -460,40 +527,8 @@ export const PartialImportDialog = (props: PartialImportProps) => {
             }}
           >
             {t("close")}
-          </Button>,
-        ]}
-      >
-        <Alert
-          variant="success"
-          component="p"
-          isInline
-          title={importCompleteMessage()}
-        />
-        <KeycloakDataTable
-          loader={loader}
-          isPaginated
-          ariaLabelKey="partialImport"
-          columns={[
-            {
-              name: "action",
-              displayKey: "action",
-              cellRenderer: ActionLabel,
-            },
-            {
-              name: "resourceType",
-              displayKey: "type",
-              cellRenderer: TypeRenderer,
-            },
-            {
-              name: "resourceName",
-              displayKey: "name",
-            },
-            {
-              name: "id",
-              displayKey: "id",
-            },
-          ]}
-        />
+          </Button>
+        </ModalFooter>
       </Modal>
     );
   };

@@ -39,6 +39,9 @@ import org.keycloak.common.util.MultivaluedHashMap;
 import org.keycloak.component.ComponentFactoryProvider;
 import org.keycloak.component.ComponentFactoryProviderFactory;
 import org.keycloak.component.ComponentModel;
+import org.keycloak.events.EventTypeProvider;
+import org.keycloak.events.EventTypeProviderFactory;
+import org.keycloak.events.EventTypeRegistry;
 import org.keycloak.models.KeycloakSession;
 import org.keycloak.models.KeycloakSessionFactory;
 import org.keycloak.models.ThemeManager;
@@ -53,6 +56,13 @@ import org.keycloak.provider.Spi;
 import org.keycloak.services.resources.admin.fgap.AdminPermissions;
 import org.keycloak.theme.ThemeManagerFactory;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
+import com.fasterxml.jackson.databind.JavaType;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.SerializationFeature;
+import com.fasterxml.jackson.databind.module.SimpleModule;
+import com.fasterxml.jackson.databind.type.TypeFactory;
+import com.fasterxml.jackson.datatype.jdk8.StreamSerializer;
 import org.jboss.logging.Logger;
 
 public abstract class DefaultKeycloakSessionFactory implements KeycloakSessionFactory {
@@ -70,6 +80,56 @@ public abstract class DefaultKeycloakSessionFactory implements KeycloakSessionFa
     protected ComponentFactoryProviderFactory componentFactoryPF;
 
     private volatile boolean bootstrapCompleted;
+
+    private volatile ObjectMapper defaultObjectMapper;
+
+    /**
+     * Internal accessor for the server's shared, Keycloak configured {@link ObjectMapper}. This is intentionally not part
+     * of {@link KeycloakSessionFactory} so that the public SPI does not depend on a specific Jackson version.
+     * <p>
+     * The returned mapper is shared and must not be reconfigured, use {@link ObjectMapper#readerFor(Class)} / {@link ObjectMapper#copy()}
+     * to derive a variation.
+     * <p>
+     * Runtimes should override this to supply the mapper they manage.
+     */
+    public ObjectMapper getObjectMapper() {
+        ObjectMapper result = defaultObjectMapper;
+        if (result == null) {
+            synchronized (this) {
+                result = defaultObjectMapper;
+                if (result == null) {
+                    result = defaultObjectMapper = configureObjectMapper(new ObjectMapper());
+                }
+            }
+        }
+        return result;
+    }
+
+    /**
+     * Applies the Keycloak specific configuration to the given mapper.
+     * <p>
+     * Runtimes that manage their own mapper can use this to apply the same configuration.
+     */
+    public static ObjectMapper configureObjectMapper(ObjectMapper mapper) {
+        JavaType type = TypeFactory.unknownType();
+        JavaType streamType = mapper.getTypeFactory().constructParametricType(Stream.class, type);
+
+        SimpleModule module = new SimpleModule();
+        module.addSerializer(new StreamSerializer(streamType, type));
+        mapper.registerModule(module);
+
+        mapper.setSerializationInclusion(JsonInclude.Include.NON_NULL);
+        if (Boolean.parseBoolean(System.getProperty("keycloak.jsonPrettyPrint", "false"))) {
+            mapper.enable(SerializationFeature.INDENT_OUTPUT);
+        }
+
+        // allow to discover jackson mappers on the classpath
+        if (Boolean.parseBoolean(System.getProperty("keycloak.jsonEnableJacksonModuleDiscovery", "true"))) {
+            mapper.findAndRegisterModules();
+        }
+
+        return mapper;
+    }
 
     @Override
     public void register(ProviderEventListener listener) {
@@ -99,6 +159,9 @@ public abstract class DefaultKeycloakSessionFactory implements KeycloakSessionFa
     }
 
     protected void initProviderFactories(boolean updateComponentFactory, Map<Class<? extends Provider>, Map<String, ProviderFactory>> factories) {
+        // custom event types must be known before postInit, so that factories can resolve them from their configuration
+        registerEventTypes();
+
         if (updateComponentFactory) {
             // Component factory must be initialized first, so that postInit in other factories can use component factories
             updateComponentFactoryProviderFactory();
@@ -113,6 +176,12 @@ public abstract class DefaultKeycloakSessionFactory implements KeycloakSessionFa
         for(Map.Entry<Class<? extends Provider>, Map<String, ProviderFactory>>  f : factories.entrySet()) {
             initializeProviders(f.getKey(), factories, initializedProviders, recursionPrevention);
         }
+    }
+
+    private void registerEventTypes() {
+        EventTypeRegistry.register(factoriesMap.getOrDefault(EventTypeProvider.class, Map.of()).values().stream()
+                .map(EventTypeProviderFactory.class::cast)
+                .toList());
     }
 
     private void initializeProviders(Class<? extends Provider> provider, Map<Class<? extends Provider>, Map<String, ProviderFactory>> factories, Set<Class<? extends Provider>> initializedProviders, Stack<ProviderFactory> recursionPrevention) {

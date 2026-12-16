@@ -1,4 +1,4 @@
-import { fetchWithError } from "@keycloak/keycloak-admin-client";
+import { fetchWithError } from "../utils/fetchWithError";
 import type RealmRepresentation from "@keycloak/keycloak-admin-client/lib/defs/realmRepresentation";
 import { UserProfileConfig } from "@keycloak/keycloak-admin-client/lib/defs/userProfileMetadata";
 import { useAlerts, useEnvironment } from "@keycloak/keycloak-ui-shared";
@@ -7,7 +7,6 @@ import {
   ButtonVariant,
   Divider,
   DropdownItem,
-  PageSection,
   Tab,
   TabTitleText,
   Tooltip,
@@ -23,6 +22,7 @@ import {
   RoutableTabs,
   useRoutableTab,
 } from "../components/routable-tabs/RoutableTabs";
+import { AdminPage } from "../components/page/AdminPage";
 import { ViewHeader } from "../components/view-header/ViewHeader";
 import { useAccess } from "../context/access/Access";
 import { useRealm } from "../context/realm-context/RealmContext";
@@ -129,11 +129,11 @@ const RealmSettingsHeader = ({
         onClose={() => setPartialExportOpen(false)}
       />
       <ViewHeader
+        divider={false}
         titleKey={displayName}
         noTranslate
         subKey="realmSettingsExplain"
         helpUrl={helpUrls.realmSettingsUrl}
-        divider={false}
         dropdownItems={[
           <DropdownItem
             key="import"
@@ -284,6 +284,7 @@ export const RealmSettingsTabs = () => {
             ...getAuthorizationHeaders(await adminClient.getAccessToken()),
           },
         },
+        adminClient.getFetch(),
       );
       if (!response.ok) throw new Error(response.statusText);
       addAlert(t("realmSaveSuccess"), AlertVariant.success);
@@ -298,59 +299,67 @@ export const RealmSettingsTabs = () => {
     refresh();
   };
 
-  const useTab = (tab: RealmSettingsTab) =>
-    useRoutableTab(toRealmSettings({ realm: realmName, tab }));
+  const tab = (tab: RealmSettingsTab) =>
+    toRealmSettings({ realm: realmName, tab });
 
-  const generalTab = useTab("general");
-  const loginTab = useTab("login");
-  const emailTab = useTab("email");
-  const themesTab = useTab("themes");
-  const keysTab = useTab("keys");
-  const eventsTab = useTab("events");
-  const localizationTab = useTab("localization");
-  const securityDefensesTab = useTab("security-defenses");
-  const sessionsTab = useTab("sessions");
-  const tokensTab = useTab("tokens");
-  const clientPoliciesTab = useTab("client-policies");
-  const userProfileTab = useTab("user-profile");
-  const userRegistrationTab = useTab("user-registration");
+  const generalTab = useRoutableTab(tab("general"));
+  const loginTab = useRoutableTab(tab("login"));
+  const emailTab = useRoutableTab(tab("email"));
+  const themesTab = useRoutableTab(tab("themes"));
+  const keysTab = useRoutableTab(tab("keys"));
+  const eventsTab = useRoutableTab(tab("events"));
+  const localizationTab = useRoutableTab(tab("localization"));
+  const securityDefensesTab = useRoutableTab(tab("security-defenses"));
+  const sessionsTab = useRoutableTab(tab("sessions"));
+  const tokensTab = useRoutableTab(tab("tokens"));
+  const clientPoliciesTab = useRoutableTab(tab("client-policies"));
+  const userProfileTab = useRoutableTab(tab("user-profile"));
+  const userRegistrationTab = useRoutableTab(tab("user-registration"));
   const { hasAccess, hasSomeAccess } = useAccess();
   const canViewOrManageEvents =
     hasAccess("view-realm") && hasSomeAccess("view-events", "manage-events");
   const canViewUserRegistration =
     hasAccess("view-realm") && hasSomeAccess("view-clients", "manage-clients");
 
-  const useClientPoliciesTab = (tab: ClientPoliciesTab) =>
-    useRoutableTab(
-      toClientPolicies({
-        realm: realmName,
-        tab,
-      }),
-    );
+  const clientPoliciesSubTab = (tab: ClientPoliciesTab) =>
+    toClientPolicies({
+      realm: realmName,
+      tab,
+    });
 
-  const clientPoliciesProfilesTab = useClientPoliciesTab("profiles");
-  const clientPoliciesPoliciesTab = useClientPoliciesTab("policies");
+  const clientPoliciesProfilesTab = useRoutableTab(
+    clientPoliciesSubTab("profiles"),
+  );
+  const clientPoliciesPoliciesTab = useRoutableTab(
+    clientPoliciesSubTab("policies"),
+  );
 
   return (
     <FormProvider {...form}>
-      <Controller
-        name="enabled"
-        defaultValue={true}
-        control={control}
-        render={({ field }) => (
-          <RealmSettingsHeader
-            value={field.value}
-            onChange={field.onChange}
-            realmName={realmName}
-            displayName={resolveDisplayName(t, realm.displayName, realmName)}
-            refresh={refreshHeader}
-            save={() => save(getValues())}
+      <AdminPage
+        header={
+          <Controller
+            name="enabled"
+            defaultValue={true}
+            control={control}
+            render={({ field }) => (
+              <RealmSettingsHeader
+                value={field.value}
+                onChange={field.onChange}
+                realmName={realmName}
+                displayName={resolveDisplayName(
+                  t,
+                  realm.displayName,
+                  realmName,
+                )}
+                refresh={refreshHeader}
+                save={() => save(getValues())}
+              />
+            )}
           />
-        )}
-      />
-      <PageSection variant="light" className="pf-v5-u-p-0">
+        }
+      >
         <RoutableTabs
-          isBox
           mountOnEnter
           aria-label="realm-settings-tabs"
           defaultLocation={toRealmSettings({
@@ -492,7 +501,7 @@ export const RealmSettingsTabs = () => {
             </Tab>
           )}
         </RoutableTabs>
-      </PageSection>
+      </AdminPage>
     </FormProvider>
   );
 };

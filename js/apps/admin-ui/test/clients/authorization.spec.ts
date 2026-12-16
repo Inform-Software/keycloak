@@ -230,6 +230,35 @@ test.describe.serial("Client authentication subtab", () => {
     await assertNotificationMessage(page, "Successfully created the policy");
   });
 
+  test("Should retain a missing group path when editing a policy", async ({
+    page,
+  }) => {
+    const policy = {
+      name: "Policy with a missing group path",
+      type: "group",
+      groups: [{ path: "/missing-policy-group" }],
+    };
+    await adminClient.createAuthzPolicy(clientId, policy);
+
+    await goToPoliciesSubTab(page);
+    await clickTableRowItem(page, policy.name);
+    const missingGroup = page.getByText("Missing group", { exact: true });
+    await expect(missingGroup).toBeVisible();
+    await fillForm(page, { description: "Updated description" });
+
+    const update = page.waitForResponse(
+      (response) =>
+        response.request().method() === "PUT" &&
+        response.url().includes("/authz/resource-server/policy/group/"),
+    );
+    await clickSaveButton(page);
+    expect((await update).ok()).toBeTruthy();
+
+    await page.reload();
+    await missingGroup.hover();
+    await expect(page.getByRole("tooltip")).toHaveText(policy.groups[0].path);
+  });
+
   test("Should copy auth details", async ({ page, context, browserName }) => {
     test.skip(browserName === "firefox", "Still working on it");
     await context.grantPermissions(["clipboard-write", "clipboard-read"]);
@@ -427,13 +456,14 @@ test.describe.serial("Client authorization evaluate resource key", () => {
     page,
   }) => {
     const key = getEvaluateResourceKeyInput(page);
-    const options = getEvaluateResourceKeyOptions(page);
 
     await key.click();
-    await key.pressSequentially("charlie");
+    await key.fill("charlie");
 
     await expect(key).toHaveValue("charlie");
-    await expect(options).toHaveText(["charlie-resource"]);
+    await expect(await getEvaluateResourceKeyOptions(page)).toHaveText([
+      "charlie-resource",
+    ]);
 
     await key.press("Enter");
     await expect(key).toHaveValue("charlie-resource");
@@ -443,20 +473,23 @@ test.describe.serial("Client authorization evaluate resource key", () => {
     page,
   }) => {
     const key = getEvaluateResourceKeyInput(page);
-    const options = getEvaluateResourceKeyOptions(page);
 
     await key.click();
-    await options.filter({ hasText: "charlie-resource" }).click();
+    await (await getEvaluateResourceKeyOptions(page))
+      .filter({ hasText: "charlie-resource" })
+      .click();
     await expect(key).toHaveValue("charlie-resource");
 
     // Typing over an existing selection must show what was typed, not the
     // selection it replaces, and must narrow the menu down to it.
     await key.click();
     await key.press("ControlOrMeta+a");
-    await key.pressSequentially("alpha");
+    await key.fill("alpha");
 
     await expect(key).toHaveValue("alpha");
-    await expect(options).toHaveText(["alpha-resource"]);
+    await expect(await getEvaluateResourceKeyOptions(page)).toHaveText([
+      "alpha-resource",
+    ]);
 
     await key.press("Enter");
     await expect(key).toHaveValue("alpha-resource");
@@ -466,21 +499,24 @@ test.describe.serial("Client authorization evaluate resource key", () => {
     page,
   }) => {
     const key = getEvaluateResourceKeyInput(page);
-    const options = getEvaluateResourceKeyOptions(page);
 
     await key.click();
-    await options.filter({ hasText: "bravo-resource" }).click();
+    await (await getEvaluateResourceKeyOptions(page))
+      .filter({ hasText: "bravo-resource" })
+      .click();
     await expect(key).toHaveValue("bravo-resource");
 
     await key.click();
     await key.press("ControlOrMeta+a");
-    await key.pressSequentially("zzz");
+    await key.fill("zzz");
     await key.press("Escape");
     await expect(key).toHaveValue("bravo-resource");
 
     // Re-opening must offer the whole list again, not just the last filter.
     await key.click();
-    await expect(options).toHaveText(resourceNames);
+    await expect(await getEvaluateResourceKeyOptions(page)).toHaveText(
+      resourceNames,
+    );
   });
 
   test("Should not satisfy a required select by clearing the input", async ({
@@ -496,13 +532,11 @@ test.describe.serial("Client authorization evaluate resource key", () => {
     // required check pass with nothing actually selected.
     const resources = page.locator("#resources").getByRole("combobox");
     await resources.click();
-    await resources.pressSequentially("alpha");
+    await resources.fill("alpha");
     await page.locator("#resources").getByLabel("Clear input value").click();
 
     await clickSaveButton(page);
-    await expect(
-      page.getByText("Required field", { exact: true }),
-    ).toBeVisible();
+    await expect(page.getByText("Required field")).toBeVisible();
   });
 });
 

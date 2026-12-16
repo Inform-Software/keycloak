@@ -7,6 +7,8 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
+import java.util.function.Consumer;
+import java.util.stream.Stream;
 
 import org.keycloak.common.Profile;
 import org.keycloak.common.crypto.FipsMode;
@@ -23,6 +25,7 @@ import org.keycloak.quarkus.runtime.cli.Picocli;
 import org.keycloak.quarkus.runtime.cli.PropertyException;
 import org.keycloak.quarkus.runtime.cli.command.AbstractCommand;
 import org.keycloak.quarkus.runtime.configuration.Configuration;
+import org.keycloak.quarkus.runtime.tls.HybridKeyExchange;
 
 import io.quarkus.runtime.LaunchMode;
 import io.quarkus.runtime.configuration.DurationConverter;
@@ -241,7 +244,7 @@ public final class HttpPropertyMappers implements PropertyMapperGrouping {
         mappers.add(
                 fromOption(HttpOptions.HTTPS_KEY_STORE_TYPE)
                         .mapFrom(HttpOptions.HTTPS_KEY_STORE_TYPE, (name, value, ctx) ->
-                                filterOtherStoreType(value, HttpOptions.HTTPS_KEY_STORE_FILE))
+                                filterOtherStoreType(value, HttpOptions.HTTPS_KEY_STORE_FILE, StoreRole.KEY_STORE))
                         .to(TLS_PREFIX + "key-store.other.type")
                         .paramLabel("type")
                         .build()
@@ -287,7 +290,7 @@ public final class HttpPropertyMappers implements PropertyMapperGrouping {
         mappers.add(
                 fromOption(HttpOptions.HTTPS_TRUST_STORE_TYPE)
                         .mapFrom(HttpOptions.HTTPS_TRUST_STORE_TYPE, (name, value, ctx) ->
-                                filterOtherStoreType(value, HttpOptions.HTTPS_TRUST_STORE_FILE))
+                                filterOtherStoreType(value, HttpOptions.HTTPS_TRUST_STORE_FILE, StoreRole.TRUST_STORE))
                         .to(TLS_PREFIX + "trust-store.other.type")
                         .paramLabel("type")
                         .build()
@@ -402,18 +405,19 @@ public final class HttpPropertyMappers implements PropertyMapperGrouping {
         return StoreType.PKCS12;
     }
 
-    static String filterOtherStoreType(String value, Option<File> storeFileOption) {
-        return filterOtherStoreType(value, storeFileOption, HttpOptions.HTTPS_CERTIFICATE_FILE);
+    static String filterOtherStoreType(String value, Option<File> storeFileOption, StoreRole role) {
+        return filterOtherStoreType(value, storeFileOption, role, HttpOptions.HTTPS_CERTIFICATE_FILE);
     }
 
-    static String filterOtherStoreType(String value, Option<File> storeFileOption, Option<File> pemCertFileOption) {
+    static String filterOtherStoreType(String value, Option<File> storeFileOption, StoreRole role,
+            Option<File> pemCertFileOption) {
         if (value == null) {
             return null;
         }
         if (detectStoreType(value, null, null) != StoreType.OTHER) {
             return null;
         }
-        if (getOptionalKcValue(pemCertFileOption.getKey()).isPresent()) {
+        if (role == StoreRole.KEY_STORE && getOptionalKcValue(pemCertFileOption.getKey()).isPresent()) {
             return null;
         }
         // only set the type if the corresponding file is configured
@@ -426,6 +430,11 @@ public final class HttpPropertyMappers implements PropertyMapperGrouping {
             boolean enabled = isHttpEnabled(getOptionalKcValue(HttpOptions.HTTP_ENABLED.getKey()).orElse(null));
             if (!enabled && !isHttpsEnabled()) {
                 throw new PropertyException(Messages.httpsConfigurationNotSet());
+            }
+            if (HybridKeyExchange.isEnabled()) {
+                validateHybridKeyExchange(HttpOptions.HTTPS_PROTOCOLS, HttpOptions.HTTPS_CIPHER_SUITES, picocli::warn);
+                // unless set, the management interface inherits the options above
+                validateHybridKeyExchange(ManagementOptions.HTTPS_MANAGEMENT_PROTOCOLS, ManagementOptions.HTTPS_MANAGEMENT_CIPHER_SUITES, picocli::warn);
             }
         }
         if (getOptionalKcValue(HttpOptions.HTTPS_CERTIFICATE_FILE.getKey()).isEmpty()) {
@@ -548,6 +557,25 @@ public final class HttpPropertyMappers implements PropertyMapperGrouping {
             throw new PropertyException("'%s' is set, but no PEM certificate is configured via '%s'. "
                     .formatted(passwordOption.getKey(), certFileOption.getKey())
                     + "Set the certificate file or remove the password.");
+        }
+    }
+
+    /**
+     * Hybrid key exchange exists only in TLS 1.3, so it cannot be used for incoming connections if the given options
+     * do not allow TLS 1.3. The feature still applies to the outgoing connections, so it is not an error.
+     */
+    private static void validateHybridKeyExchange(Option<?> protocolsOption, Option<String> cipherSuitesOption, Consumer<String> warn) {
+        String option = null;
+        if (Configuration.isSet(protocolsOption) && getOptionalKcValue(protocolsOption.getKey())
+                .filter(protocols -> Stream.of(protocols.split(",")).map(String::trim).noneMatch("TLSv1.3"::equals)).isPresent()) {
+            option = protocolsOption.getKey();
+        } else if (Configuration.isSet(cipherSuitesOption) && getOptionalKcValue(cipherSuitesOption.getKey())
+                .filter(suites -> Stream.of(suites.split(",")).map(String::trim).noneMatch(HybridKeyExchange::isTls13CipherSuite)).isPresent()) {
+            option = cipherSuitesOption.getKey();
+        }
+        if (option != null) {
+            warn.accept("The '%s' option does not allow TLS 1.3, so the hybrid key exchange of the '%s' feature is not available for the incoming connections it applies to."
+                    .formatted(option, Profile.Feature.TLS_HYBRID_KEY_EXCHANGE.getKey()));
         }
     }
 

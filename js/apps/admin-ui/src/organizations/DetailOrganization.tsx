@@ -8,11 +8,12 @@ import {
   Button,
   PageSection,
   Tab,
-  Tabs,
   TabTitleText,
 } from "@patternfly/react-core";
 import { FormProvider, useForm } from "react-hook-form";
 import { useTranslation } from "react-i18next";
+import { AdminPageContent } from "../components/page/AdminPage";
+import { AdminTabs } from "../components/routable-tabs/AdminTabs";
 import { useAdminClient } from "../admin-client";
 import { FormAccess } from "../components/form/FormAccess";
 import { AttributesForm } from "../components/key-value-form/AttributeForm";
@@ -82,34 +83,31 @@ export default function DetailOrganization() {
     [id],
   );
 
-  const useTab = (tab: OrganizationTab) =>
-    useRoutableTab(
-      toEditOrganization({
-        realm,
-        id,
-        tab,
-      }),
-    );
+  const tab = (tab: OrganizationTab) =>
+    toEditOrganization({
+      realm,
+      id,
+      tab,
+    });
 
-  const settingsTab = useTab("settings");
-  const attributesTab = useTab("attributes");
-  const membersTab = useTab("members");
-  const groupsTab = useTab("groups");
-  const domainsTab = useTab("domains");
-  const identityProvidersTab = useTab("identityProviders");
-  const eventsTab = useTab("events");
+  const settingsTab = useRoutableTab(tab("settings"));
+  const attributesTab = useRoutableTab(tab("attributes"));
+  const membersTab = useRoutableTab(tab("members"));
+  const groupsTab = useRoutableTab(tab("groups"));
+  const domainsTab = useRoutableTab(tab("domains"));
+  const identityProvidersTab = useRoutableTab(tab("identityProviders"));
+  const eventsTab = useRoutableTab(tab("events"));
 
   const { hasAccess } = useAccess();
   const [activeEventsTab, setActiveEventsTab] = useState("adminEvents");
 
   return (
-    <PageSection variant="light" className="pf-v5-u-p-0">
+    <AdminPageContent>
       <FormProvider {...form}>
         <DetailOrganizationHeader save={() => save(form.getValues())} />
         <RoutableTabs
           data-testid="organization-tabs"
           aria-label={t("organization")}
-          isBox
           mountOnEnter
         >
           <Tab
@@ -118,7 +116,7 @@ export default function DetailOrganization() {
             title={<TabTitleText>{t("settings")}</TabTitleText>}
             {...settingsTab}
           >
-            <PageSection>
+            <PageSection hasBodyWrapper={false}>
               <FormAccess
                 role="anyone"
                 onSubmit={form.handleSubmit(save)}
@@ -157,7 +155,7 @@ export default function DetailOrganization() {
             title={<TabTitleText>{t("attributes")}</TabTitleText>}
             {...attributesTab}
           >
-            <PageSection variant="light">
+            <PageSection hasBodyWrapper={false}>
               <AttributesForm
                 form={form}
                 save={save}
@@ -201,7 +199,7 @@ export default function DetailOrganization() {
                 title={<TabTitleText>{t("adminEvents")}</TabTitleText>}
                 {...eventsTab}
               >
-                <Tabs
+                <AdminTabs
                   activeKey={activeEventsTab}
                   onSelect={(_, key) => setActiveEventsTab(key as string)}
                 >
@@ -217,11 +215,11 @@ export default function DetailOrganization() {
                   >
                     <AdminEvents resourcePath={`organizations/${id}/members`} />
                   </Tab>
-                </Tabs>
+                </AdminTabs>
               </Tab>
             )}
         </RoutableTabs>
       </FormProvider>
-    </PageSection>
+    </AdminPageContent>
   );
 }

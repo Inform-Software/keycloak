@@ -52,7 +52,6 @@ import org.keycloak.models.cache.infinispan.events.RealmUpdatedEvent;
 import org.keycloak.models.sessions.infinispan.query.ClientSessionQueries;
 import org.keycloak.models.sessions.infinispan.query.UserSessionQueries;
 import org.keycloak.models.sessions.infinispan.remote.RemoteInfinispanAuthenticationSessionProviderFactory;
-import org.keycloak.models.sessions.infinispan.remote.RemoteUserLoginFailureProviderFactory;
 import org.keycloak.models.utils.KeycloakModelUtils;
 import org.keycloak.models.utils.PostMigrationEvent;
 import org.keycloak.provider.InvalidationHandler.ObjectType;
@@ -63,13 +62,11 @@ import org.keycloak.provider.ServerInfoAwareProviderFactory;
 import org.keycloak.services.resources.ShutdownDelayInitiatedEvent;
 import org.keycloak.spi.infinispan.CacheEmbeddedConfigProvider;
 import org.keycloak.spi.infinispan.CacheRemoteConfigProvider;
-import org.keycloak.spi.infinispan.impl.embedded.CacheConfigurator;
 
 import org.infinispan.client.hotrod.RemoteCacheManager;
 import org.infinispan.commons.configuration.io.ConfigurationWriter;
 import org.infinispan.commons.io.StringBuilderWriter;
 import org.infinispan.commons.util.Version;
-import org.infinispan.configuration.cache.Configuration;
 import org.infinispan.configuration.parsing.ConfigurationBuilderHolder;
 import org.infinispan.configuration.parsing.ParserRegistry;
 import org.infinispan.factories.GlobalComponentRegistry;
@@ -144,7 +141,7 @@ public class DefaultInfinispanConnectionProviderFactory implements InfinispanCon
     }
 
     @Override
-    public void close() {
+    public synchronized void close() {
         logger.debug("Closing provider");
         if (shutdownManager != null) {
             shutdownManager.onShutdown();
@@ -245,8 +242,12 @@ public class DefaultInfinispanConnectionProviderFactory implements InfinispanCon
             }
 
             this.cacheManager = createEmbeddedCacheManager(keycloakSession);
+            // Re-entrant case: the database migration triggered while building the configuration needs the caches.
+            // The nested call has already completed the initialization, so there is nothing left to do.
+            if (connectionProvider != null) {
+                return connectionProvider;
+            }
             injectKeycloakTimeService(cacheManager);
-            var topologyInfo = new TopologyInfo(cacheManager);
             var nodeInfo = NodeInfo.of(cacheManager);
             logger.info(nodeInfo.printInfo());
 
@@ -254,8 +255,8 @@ public class DefaultInfinispanConnectionProviderFactory implements InfinispanCon
 
             this.remoteCacheManager = createRemoteCacheManager(keycloakSession);
             this.connectionProvider = InfinispanUtils.isRemoteInfinispan() ?
-                    new RemoteInfinispanConnectionProvider(cacheManager, remoteCacheManager, topologyInfo, nodeInfo) :
-                    new DefaultInfinispanConnectionProvider(cacheManager, topologyInfo, nodeInfo);
+                    new RemoteInfinispanConnectionProvider(cacheManager, remoteCacheManager, nodeInfo) :
+                    new DefaultInfinispanConnectionProvider(cacheManager, nodeInfo);
 
             clusterHealth = GlobalComponentRegistry.componentOf(cacheManager, ClusterHealth.class);
             return connectionProvider;
@@ -309,6 +310,11 @@ public class DefaultInfinispanConnectionProviderFactory implements InfinispanCon
 
     protected EmbeddedCacheManager createEmbeddedCacheManager(KeycloakSession session) {
         var holder = session.getProvider(CacheEmbeddedConfigProvider.class).configuration();
+        if (cacheManager != null) {
+            // Building the configuration (JDBC_PING) can use the database, whose migration can request this provider again on the same thread.
+            // That nested call has already created the cache manager, so don't start a second one.
+            return cacheManager;
+        }
 
         // remove clustered caches
         if (Profile.isFeatureEnabled(Profile.Feature.STATELESS)) {
@@ -317,10 +323,8 @@ public class DefaultInfinispanConnectionProviderFactory implements InfinispanCon
                     .forEach(holder.getNamedConfigurationBuilders()::remove);
         }
 
-        // remove login-failure cache if V2 is active
-        if (Profile.isFeatureEnabled(Profile.Feature.LOGIN_FAILURES_V2)) {
-            holder.getNamedConfigurationBuilders().remove(LOGIN_FAILURE_CACHE_NAME);
-        }
+        // login failures are always stored in the database (or in a remote Infinispan for multi-site/clusterless)
+        holder.getNamedConfigurationBuilders().remove(LOGIN_FAILURE_CACHE_NAME);
 
         StringBuilderWriter sw = new StringBuilderWriter();
         ParserRegistry parser = new ParserRegistry();
@@ -368,7 +372,7 @@ public class DefaultInfinispanConnectionProviderFactory implements InfinispanCon
         // upload the schema before trying to access the caches
         // not caching the list; it is only used during startup
         var entities = List.of(
-                new KeycloakIndexSchemaUtil.IndexedEntity(RemoteUserLoginFailureProviderFactory.PROTO_ENTITY, LOGIN_FAILURE_CACHE_NAME),
+                new KeycloakIndexSchemaUtil.IndexedEntity(org.keycloak.models.sessions.infinispan.remote.RemoteUserLoginFailureProviderFactory.PROTO_ENTITY, LOGIN_FAILURE_CACHE_NAME),
                 new KeycloakIndexSchemaUtil.IndexedEntity(RemoteInfinispanAuthenticationSessionProviderFactory.PROTO_ENTITY, AUTHENTICATION_SESSIONS_CACHE_NAME),
                 new KeycloakIndexSchemaUtil.IndexedEntity(ClientSessionQueries.CLIENT_SESSION, CLIENT_SESSION_CACHE_NAME),
                 new KeycloakIndexSchemaUtil.IndexedEntity(ClientSessionQueries.CLIENT_SESSION, OFFLINE_CLIENT_SESSION_CACHE_NAME),
@@ -377,39 +381,6 @@ public class DefaultInfinispanConnectionProviderFactory implements InfinispanCon
         );
         KeycloakIndexSchemaUtil.uploadAndReindexCaches(rcm, KeycloakModelSchema.INSTANCE, entities);
         return rcm;
-    }
-
-    /**
-     * @deprecated not invoked anymore. Overwrite {@link #createEmbeddedCacheManager(KeycloakSession)}.
-     */
-    @Deprecated(since = "26.0", forRemoval = true)
-    protected EmbeddedCacheManager initContainerManaged(EmbeddedCacheManager cacheManager) {
-        throw new UnsupportedOperationException();
-    }
-
-    /**
-     * @deprecated not used anymore. Overwrite {@link #createEmbeddedCacheManager(KeycloakSession)} if you want to
-     * create a custom {@link EmbeddedCacheManager}.
-     */
-    @Deprecated(since = "26.3", forRemoval = true)
-    protected EmbeddedCacheManager initEmbedded() {
-        throw new UnsupportedOperationException();
-    }
-
-    /**
-     * @deprecated not used anymore
-     */
-    @Deprecated(since = "26.3", forRemoval = true)
-    protected Configuration getKeysCacheConfig() {
-        return CacheConfigurator.getCacheConfiguration(KEYS_CACHE_NAME, true).build();
-    }
-
-    /**
-     * @deprecated Use {@link CacheConfigurator#getCrlCacheConfig()}
-     */
-    @Deprecated(since = "26.3", forRemoval = true)
-    protected Configuration getCrlCacheConfig() {
-        return CacheConfigurator.getCrlCacheConfig().build();
     }
 
     private void registerSystemWideListeners(KeycloakSession session) {
@@ -487,6 +458,9 @@ public class DefaultInfinispanConnectionProviderFactory implements InfinispanCon
         var cacheManagerInfo = cacheManager.getCacheManagerInfo();
         info.put("clusterSize", Integer.toString(cacheManagerInfo.getClusterSize()));
         var cacheNames = Arrays.stream(CLUSTERED_CACHE_NAMES)
+                // Only caches with a configuration: login-failures:v2 and stateless remove some of
+                // CLUSTERED_CACHE_NAMES, and Infinispan reports a cache it does not know as FAILED.
+                .filter(cacheManager::cacheConfigurationExists)
                 .sorted()
                 .collect(Collectors.toCollection(LinkedHashSet::new));
         for (CacheHealth health : cacheManager.getHealth().getCacheHealth(cacheNames)) {

@@ -55,16 +55,6 @@
                 "clientId": "facebookId",
                 "clientSecret": "facebookSecret"
             }
-        },
-        {
-            "providerId" : "twitter",
-            "alias" : "twitter1",
-            "enabled": true,
-            "config": {
-                "syncMode": "IMPORT",
-                "clientId": "twitterId",
-                "clientSecret": "twitterSecret"
-            }
         }
     ],
     "userFederationProviders": [
@@ -224,7 +214,7 @@
                     "clientId": "OtherApp",
                     "grantedRealmRoles": [ "admin" ],
                     "grantedProtocolMappers": {
-                        "openid-connect": [ "gss delegation credential" ]
+                        "openid-connect": [ "auth time" ]
                     }
                 }
             ]
@@ -237,11 +227,6 @@
                     "identityProvider": "facebook1",
                     "userId": "facebook1",
                     "userName": "fbuser1"
-                },
-                {
-                    "identityProvider": "twitter1",
-                    "userId": "twitter1",
-                    "userName": "twuser1"
                 },
                 {
                     "identityProvider": "google1",
@@ -299,15 +284,15 @@
             },
             "protocolMappers" : [
                 {
-                    "name" : "gss delegation credential",
+                    "name" : "auth time",
                     "protocol" : "openid-connect",
                     "protocolMapper" : "oidc-usersessionmodel-note-mapper",
                     "consentRequired" : true,
-                    "consentText" : "gss delegation credential",
+                    "consentText" : "auth time",
                     "config" : {
-                        "user.session.note" : "gss_delegation_credential",
+                        "user.session.note" : "AUTH_TIME",
                         "access.token.claim" : "true",
-                        "claim.name" : "gss_delegation_credential",
+                        "claim.name" : "auth_time",
                         "Claim JSON Type" : "String"
                     }
                 }
@@ -652,15 +637,15 @@
             "protocol" : "openid-connect",
             "protocolMappers" : [
                 {
-                    "name" : "gss delegation credential",
+                    "name" : "auth time",
                     "protocol" : "openid-connect",
                     "protocolMapper" : "oidc-usersessionmodel-note-mapper",
                     "consentRequired" : true,
-                    "consentText" : "gss delegation credential",
+                    "consentText" : "auth time",
                     "config" : {
-                        "user.session.note" : "gss_delegation_credential",
+                        "user.session.note" : "AUTH_TIME",
                         "access.token.claim" : "true",
-                        "claim.name" : "gss_delegation_credential",
+                        "claim.name" : "auth_time",
                         "Claim JSON Type" : "String"
                     }
                 }

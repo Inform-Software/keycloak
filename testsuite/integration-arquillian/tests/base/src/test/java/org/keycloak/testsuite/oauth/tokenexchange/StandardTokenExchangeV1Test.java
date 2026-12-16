@@ -34,6 +34,7 @@ import org.keycloak.protocol.oidc.OIDCConfigAttributes;
 import org.keycloak.representations.AccessToken;
 import org.keycloak.representations.idm.ClientRepresentation;
 import org.keycloak.representations.idm.RealmRepresentation;
+import org.keycloak.representations.oidc.TokenMetadataRepresentation;
 import org.keycloak.testsuite.AbstractKeycloakTest;
 import org.keycloak.testsuite.Assert;
 import org.keycloak.testsuite.AssertEvents;
@@ -51,6 +52,7 @@ import org.junit.jupiter.api.Assertions;
 import static org.keycloak.testsuite.auth.page.AuthRealm.TEST;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -478,6 +480,43 @@ public class StandardTokenExchangeV1Test extends AbstractKeycloakTest {
     @UncaughtServerErrorExpected
     public void testExchangeWithParameterizedScopesEnabled() throws Exception {
         testExchange();
+    }
+
+    @Test
+    @UncaughtServerErrorExpected
+    public void testExchangeRptSubjectTokenKeepsSessionId() throws Exception {
+        setupRealm();
+
+        oauth.realm(TEST);
+        oauth.client("client-exchanger", "secret");
+        String accessToken = getInitialAccessTokenForClientExchanger();
+        String initialSid = getSessionIdFromToken(accessToken);
+
+        // obtain an RPT from the resource server, presenting the user token as bearer.
+        // The RPT is backed by a transient client session attached to the online user session
+        AccessTokenResponse rptResponse = oauth.permissionGrantRequest()
+                .param(OAuth2Constants.AUDIENCE, "resource-server")
+                .bearerToken(accessToken)
+                .send();
+        assertEquals(Response.Status.OK.getStatusCode(), rptResponse.getStatusCode());
+        String rpt = rptResponse.getAccessToken();
+        assertNotNull(rpt);
+        assertEquals(initialSid, getSessionIdFromToken(rpt));
+
+        // exchanging the RPT (session type ONLINE_TRANSIENT_CLIENT) must keep the session id
+        AccessTokenResponse response = oauth.tokenExchangeRequest(rpt).audience("target").send();
+        assertEquals(Response.Status.OK.getStatusCode(), response.getStatusCode());
+        String exchangedTokenString = response.getAccessToken();
+        assertEquals(initialSid, getSessionIdFromToken(exchangedTokenString));
+
+        // The target-only token must be inactive when introspected by client-exchanger
+        oauth.client("client-exchanger", "secret");
+        TokenMetadataRepresentation rep = oauth.doIntrospectionAccessTokenRequest(exchangedTokenString).asTokenMetadata();
+        assertFalse(rep.isActive());
+
+        oauth.client("target", "secret");
+        rep = oauth.doIntrospectionAccessTokenRequest(exchangedTokenString).asTokenMetadata();
+        assertTrue(rep.isActive());
     }
 
     @Test
